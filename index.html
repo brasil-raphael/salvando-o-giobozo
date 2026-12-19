@@ -4,11 +4,25 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Salvando o Giobozo — playtest</title>
-  <link rel="stylesheet" href="style.css?v=1">
-  <style>
+  <link rel="stylesheet" href="style.css?v=2">
+  <style>/* só no teste da subida */
     .up.owned:disabled { opacity: 1; border-color: #22c55e; background: rgba(34,197,94,.12); }
     .up.owned .cost { color: #4ade80; font-weight: 700; }
     .up.later:disabled { opacity: .35; }
+    #optCanal { width: 150px; padding: 4px 6px; border-radius: 6px; border: 1px solid #4b3a6b; background: #120d1c; color: #fff; }
+    .chatStatus { font-size: 12px; opacity: .85; }
+    #chatBadge { position: fixed; top: 12px; right: 14px; padding: 4px 10px; border-radius: 999px; background: rgba(0,0,0,.55); color: #fff; font: 600 12px system-ui; z-index: 5; }
+    #slowFx { position: fixed; inset: 0; pointer-events: none; z-index: 4; opacity: 0; transition: opacity .4s;
+      background: radial-gradient(ellipse at center, rgba(0,0,0,0) 32%, rgba(0,0,0,.72) 65%, rgba(0,0,0,.97) 100%); }
+    #slowFx.on { opacity: 1; animation: slowPulse 1.6s ease-in-out infinite; }
+    @keyframes slowPulse { 50% { opacity: .9; } }
+    #slowTag { position: absolute; top: 90px; left: 50%; transform: translateX(-50%); padding: 6px 16px; border-radius: 999px;
+      background: rgba(10,60,55,.85); color: #a7f3d0; font: 800 18px system-ui; letter-spacing: .5px; border: 2px solid #34d399; }
+    #rewardTag { position: fixed; top: 44px; right: 14px; padding: 6px 14px; border-radius: 999px; z-index: 5;
+      background: rgba(20,83,45,.9); color: #bbf7d0; border: 2px solid #22c55e; font: 800 15px system-ui; }
+    #rewardTag.cd { background: rgba(60,20,20,.9); color: #fecaca; border-color: #ef4444; }
+    #rewardTag.hidden { display: none; }
+    #chatBadge.on { color: #53fc18; } #chatBadge.err { color: #f87171; } #chatBadge.hidden { display: none; }
   </style>
   <script src="https://cdn.babylonjs.com/babylon.js"></script>
 </head>
@@ -44,6 +58,9 @@
         <b>Opções</b>
         <label>Sensibilidade do mouse <input id="optSens" type="range" min="0.3" max="2.5" step="0.05"></label>
         <label>Volume <input id="optVol" type="range" min="0" max="1" step="0.05"></label>
+        <label>📺 Modo streamer <input id="optStreamer" type="checkbox"></label>
+        <label>Seu usuário na Kick <input id="optCanal" type="text" placeholder="ex: brasilraphael" maxlength="30" spellcheck="false"></label>
+        <span id="chatStatus" class="chatStatus">Desligado</span>
       </div>
       <button id="quitBtn">Sair</button>
     </div>
@@ -59,13 +76,10 @@
   </div>
 
   <div id="saveIcon">💾</div>
+  <div id="chatBadge" class="hidden"></div>
+  <div id="rewardTag" class="hidden"></div>
+  <div id="slowFx"><div id="slowTag"></div></div>
 
-  <div id="chatSim">
-    <b>Simular chat (teste)</b>
-    <button data-cmd="bagunca">1 · !bagunça</button>
-    <button data-cmd="pressa">2 · !pressa</button>
-    <button data-cmd="ajuda">3 · !ajuda</button>
-  </div>
 
   <div id="help">E pega · Espaço pula / desce a corda · E na fornalha despeja 🔥 · upgrades no PC do Giobozo 🖥️ · Tab vê upgrades · Esc pausa</div>
 
@@ -85,6 +99,7 @@
 
   <button id="resetBtn" title="Apagar progresso">Resetar</button>
 
-  <script src="game.js?v=1"></script>
+  <script src="game.js?v=2"></script>
+
 </body>
 </html>

@@ -9,7 +9,7 @@ const GOAL = 1_000_000;                        // a montanha inteira
 const BED = { w: 80, l: 116, top: 18 };          // colchão: largura (x), comprimento (z), altura do topo
 const FURNACE_POS = new BABYLON.Vector3(BED.w / 2 + 16, 0, -BED.l / 2 + 10);   // no chão do quarto
 const ROPE_Z = -BED.l / 2 + 24;                // corda de lençol pendurada na lateral da cama
-const ROOM = { x1: -BED.w / 2 - 15, x2: BED.w / 2 + 60, z1: -BED.l / 2 - 115, z2: BED.l / 2 + 5 };
+const ROOM = { x1: -BED.w / 2,          /* cama encostada na parede do armário */ x2: BED.w / 2 + 60, z1: -BED.l / 2 - 115, z2: BED.l / 2 + 5 };
 const GIO_SCALE = 13;                          // Giobozo Godzilla (~165 de altura; você tem 1)
 const DOOR_POS = new BABYLON.Vector3(20, 0, -BED.l / 2 - 105);   // entra pela porta da frente
 const BEDSIDE_POS = new BABYLON.Vector3(0, 0, -BED.l / 2 - 38);  // para no pé da cama, olhando pra você
@@ -246,15 +246,6 @@ box("kitHandle", 0.9, 0.15, 0.2, KIT_POS.x, 1.6, KIT_POS.z, mat("#999"), false);
 box("bandaid", 0.9, 0.05, 0.3, KIT_POS.x + 1.8, 0.03, KIT_POS.z - 0.3, mat("#e7b98a"), false);
 solid(KIT_POS.x - 1.1, KIT_POS.x + 1.1, KIT_POS.z - 0.55, KIT_POS.z + 0.55);
 
-// ventilador preto
-const fanX = ROOM.x1 + 7, fanZ = ROOM.z2 - 12;
-box("fanBase", 12, 2, 10, fanX, 1, fanZ, blackMat);
-const fanPole = BABYLON.MeshBuilder.CreateCylinder("fanPole", { diameter: 1.6, height: 18 }, scene); fanPole.position.set(fanX, 10, fanZ); fanPole.material = blackMat;
-const fanHead = BABYLON.MeshBuilder.CreateCylinder("fanHead", { diameter: 22, height: 3, tessellation: 24 }, scene);
-fanHead.rotation.x = Math.PI / 2; fanHead.position.set(fanX, 26, fanZ - 2); fanHead.material = blackMat;
-const fanBlades = new BABYLON.TransformNode("fanBlades", scene); fanBlades.position.set(fanX, 26, fanZ - 3.8);
-for (let a = 0; a < 3; a++) { const b = BABYLON.MeshBuilder.CreateBox("blade", { width: 3.5, height: 9, depth: 0.3 }, scene); b.parent = fanBlades; b.rotation.z = a * 2.094; b.position.set(Math.sin(a * 2.094) * -4, Math.cos(a * 2.094) * 4, 0); b.material = mat("#2a2a30"); }
-solid(fanX - 7, fanX + 7, fanZ - 6, fanZ + 6);
 
 // cama: lençol preto (faca prateada aparece muito mais), travesseiros listrados, cobertor marrom
 const bedBlack = mat("#1b1c21"); bedBlack.specularColor = new BABYLON.Color3(0.08, 0.08, 0.1);
@@ -610,7 +601,7 @@ function pop(text) {
   el.classList.remove("show"); void el.offsetWidth; el.classList.add("show");
 }
 const nearFurnace = () => pmode === "floor" && Math.hypot(player.position.x - zone.position.x, player.position.z - zone.position.z) < 3.2;
-// despejo: E começa a jogar as facas da mochila na fornalha, uma por uma (E de novo pausa)
+// despejo: E começa a jogar as facas da mochila na fornalha, uma por uma (só para se sair de perto)
 let dumping = false, dumpAcc = 0, sizzleT = 0;
 const toFurnace = [];
 // mochila que aparece no chão, na sua frente, enquanto despeja
@@ -628,7 +619,7 @@ const dropBag = new BABYLON.TransformNode("dropBag", scene);
 const bagTop = new BABYLON.Vector3();
 const MOUTH_POS = new BABYLON.Vector3(FURNACE_POS.x - 4.3, 2.4, FURNACE_POS.z);
 function depositFurnace() {
-  if (dumping) { dumping = false; return; }
+  if (dumping) return;                       // E não pausa: só sair de perto para
   if (S.carrying <= 0) { if (hintT <= 0) { toast("🎒 Mochila vazia — vai catar faca na cama", ""); hintT = 1.5; } return; }
   dumping = true; dumpAcc = 1;   // a primeira sai na hora
 }
@@ -719,7 +710,7 @@ function handGrab() {
   if (S.over || menu) return;
   if (S.lv.climb >= 2 && (nearRopeTop() || nearRopeBottom())) { callElevator(nearRopeBottom()); grabCd = 9; return; }
   if (nearTele()) { teleport(); grabCd = 9; return; }
-  if (nearKit() && !hasGlove()) { if (S.handHp < handMax()) healing = !healing; else if (hintT <= 0) { toast("✋ A mão tá inteira", ""); hintT = 1.5; } grabCd = 9; return; }
+  if (nearKit() && !hasGlove()) { if (S.handHp < handMax()) healing = true; else if (hintT <= 0) { toast("✋ A mão tá inteira", ""); hintT = 1.5; } grabCd = 9; return; }
   if (nearPC()) { zoomToMonitor(); return; }
   if (nearFurnace()) { depositFurnace(); grabCd = 9; return; }   // E na fornalha entrega (segurar não repete)
   if (S.carrying >= stat("capacity")) { if (hintT <= 0) { toast("🎒 Mochila cheia! Leva pra fornalha 🔥", "bad"); hintT = 1.5; } return; }
@@ -910,24 +901,29 @@ function moveTop(from, to, lift = 0) {      // a faca de cima de "from" vai pro 
   return true;
 }
 function avalanche(start) {
-  const queue = [start], touched = new Set(); let ops = 0;
+  // começa pelo buraco e pelos vizinhos: quem ficou alto do lado (inclusive encostado na parede) desaba pra dentro
+  const queue = [start, ...neighbors(start).filter(n => n >= 0)], touched = new Set(); let ops = 0;
   while (queue.length && ops < 600) {
     const c = queue.shift(); touched.add(c);
     let best = -1, bl = layersOf(c) - SLOPE;
     for (const n of neighbors(c)) if (n >= 0 && layersOf(n) < bl) { bl = layersOf(n); best = n; }
     if (best < 0) continue;
     moveTop(c, best); ops++; touched.add(best);
-    queue.push(c, best);
+    queue.push(c, best); for (const n of neighbors(c)) if (n >= 0) queue.push(n);   // quem estava apoiado em c pode cair também
   }
   for (const c of touched) touch(c);
 }
 
-// vários montes pela cama, uns maiores e outros menores (sempre o mesmo desenho por enquanto)
-let seed = 1337; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-const MOUNDS = Array.from({ length: 9 }, (_, i) => ({
-  x: (rnd() - 0.5) * (BED.w - 16), z: (rnd() - 0.5) * (BED.l - 30) + 6,
-  r: 7 + rnd() * (i < 2 ? 14 : 8), h: i < 2 ? 1 : 0.35 + rnd() * 0.5,
-}));
+// montes pela cama: o difícil fica pro final.
+// Saída da corda (canto direito, perto do pé da cama) = montinhos; quanto mais pro fundo (travesseiros), maior.
+const MOUNDS = [
+  // perto da saída da corda: pequenos
+  { x: 22, z: -40, r: 5, h: 0.10 }, { x: 8, z: -44, r: 5, h: 0.09 }, { x: 26, z: -24, r: 5.5, h: 0.12 },
+  // meio da cama: médios
+  { x: 4, z: -22, r: 8, h: 0.30 }, { x: -22, z: -36, r: 8, h: 0.28 }, { x: 22, z: -4, r: 9, h: 0.35 },
+  // fundo: grandes, e o gigante colado nos travesseiros
+  { x: -16, z: 4, r: 13, h: 0.80 }, { x: 18, z: 26, r: 12, h: 0.75 }, { x: -24, z: 26, r: 20, h: 1.00 },
+];
 function moundWeight(c) {
   const x = cellX(c), z = cellZ(c);
   if (z < -BED.l / 2 + 9 || z > BED.l / 2 - 16) return 0;   // pé da cama livre e travesseiros livres
@@ -936,17 +932,45 @@ function moundWeight(c) {
   for (const m of MOUNDS) { const d2 = ((x - m.x) ** 2 + (z - m.z) ** 2) / (m.r * m.r); if (d2 < 1) w += m.h * (1 - d2) ** 1.6; }
   return w;
 }
-function settleCounts() {                    // deixa a pilha estável antes de começar
-  const lim = SLOPE * KPL;
+// distância (em células) até a beirada da cama
+const edgeDist = c => { const i = c % GX, j = Math.floor(c / GX); return Math.min(j, GX - 1 - i, GZ - 1 - j); };   // lado da parede (x−) não conta: o monte pode se apoiar nela
+// perto da beirada o monte vai baixando em rampa (nada de parede reta no limite da cama)
+// (e nenhum ponto passa de 400 facas: conserta pico que tenha ficado salvo)
+const edgeCap = c => Math.min(400, KPL * (1 + edgeDist(c) * 2));
+// deixa a pilha estável: nenhum vizinho com mais de SLOPE camadas de diferença (senão aparece o miolo cinza).
+// withTypes leva junto o tipo de cada faca; nunca empurra faca pra cima do limite da beirada.
+function settleCounts(withTypes = false) {
+  const lim = SLOPE * KPL; let total = 0;
+  const mv = (c, n, m) => { cnt[c] -= m; cnt[n] += m; if (withTypes) for (let i = 0; i < m; i++) kt[n].push(kt[c].pop()); };
   for (let pass = 0; pass < 400; pass++) {
     let moved = 0;
     for (let c = 0; c < NC; c++) for (const n of neighbors(c)) {
       if (n < 0) continue;
-      const d = cnt[c] - cnt[n];
-      if (d > lim) { const m = Math.ceil((d - lim) / 2); cnt[c] -= m; cnt[n] += m; moved += m; }
+      const d = cnt[c] - cnt[n], room = edgeCap(n) - cnt[n];
+      if (d > lim && room > 0) { const m = Math.min(Math.ceil((d - lim) / 2), room); mv(c, n, m); moved += m; }
     }
+    total += moved;
     if (!moved) break;
   }
+  return total;
+}
+// tira o excesso da beirada e devolve pros montes como uma camada por igual (não muda o formato dos montes).
+// Mesma quantidade de facas e, com withTypes, os mesmos tipos (vão pro fundo, escondidas).
+function rampEdges(withTypes = false) {
+  let pool = 0; const poolT = [];
+  for (let c = 0; c < NC; c++) {
+    const m = cnt[c] - edgeCap(c); if (m <= 0) continue;
+    cnt[c] -= m; pool += m; if (withTypes) for (let k = 0; k < m; k++) poolT.push(kt[c].pop());
+  }
+  if (!pool) return false;
+  const add = (c, m) => { cnt[c] += m; pool -= m; if (withTypes) kt[c].unshift(...poolT.splice(poolT.length - m, m)); };
+  for (let round = 0; round < 200 && pool > 0; round++) {
+    let open = 0; for (let c = 0; c < NC; c++) if (cnt[c] > 0 && cnt[c] < edgeCap(c)) open++;
+    if (!open) break;
+    const each = Math.max(1, Math.floor(pool / open));
+    for (let c = 0; c < NC && pool > 0; c++) if (cnt[c] > 0 && cnt[c] < edgeCap(c)) add(c, Math.min(each, pool, edgeCap(c) - cnt[c]));
+  }
+  return true;
 }
 function buildBed(remaining, saved) {
   if (saved) cnt.set(saved.cnt);
@@ -955,7 +979,7 @@ function buildBed(remaining, saved) {
     let placed = 0;
     for (let c = 0; c < NC; c++) { const n = Math.floor(w[c] / wsum * remaining); cnt[c] = n; placed += n; }
     while (placed < remaining) { const c = Math.floor(Math.random() * NC); if (w[c] > 0) { cnt[c]++; placed++; } }
-    settleCounts();
+    settleCounts(); rampEdges(); settleCounts();
   }
   // tipos: vêm do save; cama nova (ou save antigo) sorteia uma vez e depois ficam fixos.
   // No sorteio, as raras só vão pro miolo dos montes (escondidas): no começo nenhuma fica à mostra.
@@ -965,6 +989,10 @@ function buildBed(remaining, saved) {
   for (let c = 0; c < NC; c++) {
     const a = kt[c] = new Array(cnt[c]), h = needStart(c);
     for (let k = 0; k < cnt[c]; k++, pos++) a[k] = saved && saved.types ? (saved.types[pos >> 2] >> ((pos & 3) * 2)) & 3 : k < h ? rollType(c, k, f) : 0;
+  }
+  if (saved) {                                       // cama salva com paredão na beirada: vira rampa (mesmas facas, mesmos tipos)
+    const r = rampEdges(true);
+    if (settleCounts(true) > 0 || r) bedDirty = true;   // conserta degrau/miolo à mostra (inclusive de versão anterior)
   }
   let visible = 0; bedTotal = 0;
   for (let c = 0; c < NC; c++) { bedTotal += cnt[c]; visStart[c] = needStart(c); visible += cnt[c] - visStart[c]; }
@@ -1134,32 +1162,15 @@ function newRun() {                 // nova noite: zera tudo, menos os bônus da
 }
 
 // chat (simulado por enquanto; depois liga no chat da Kick)
+// comandos do chat: por enquanto só !lentidão (o boneco fica lento por um tempo)
+const SLOW_TIME = 10, SLOW_MULT = 0.4;
+let slowT = 0, slowBy = "";
 function chatCommand(cmd, user = "chat") {
   if (S.over) return;
-  if (cmd === "bagunca") {   // chutaram o lençol: as facas perto de você voam pra longe
-    let n = 0;
-    const valid = []; for (let c = 0; c < NC; c++) if (moundWeight(c) > 0.05) valid.push(c);
-    for (let c = 0; c < NC; c++) {
-      if (!cnt[c]) continue;
-      const dx = cellX(c) - player.position.x, dz = cellZ(c) - player.position.z;
-      if (dx * dx + dz * dz > 36) continue;
-      for (let k = 0; k < 4 && recs[c].length; k++) { const to = valid[Math.floor(Math.random() * valid.length)]; if (moveTop(c, to, 4)) { n++; touch(to); } }
-      touch(c);
-    }
-    shake = 1;
-    toast(`💬 ${user} usou !bagunça — chutou o lençol e espalhou ${fmt(n)} facas!`, "chat");
+  if (cmd === "lentidao") {
+    slowT = SLOW_TIME; slowBy = user;
+    toast(`🐢 ${user} resgatou Lentidão — você ficou lento por ${SLOW_TIME}s!`, "chat");
   }
-  if (cmd === "pressa") {
-    stomp(1); shake = 2.5; burst = 3; stepT = 0.5;
-    const drop = Math.floor(S.carrying / 2);
-    if (drop > 0) {
-      const dropT = S.bagT.splice(S.bagT.length - drop, drop); S.carrying -= drop; bedTotal += drop;
-      const c = cellAt(player.position.x, player.position.z);
-      if (c >= 0) { for (let k = 0; k < drop; k++) { kt[c].push(dropT[k] ?? 0); const r = newRec(c, cnt[c], player.position.y + 0.5 + k * 0.05); cnt[c]++; recs[c].push(r); dropTo(r); } touch(c); avalanche(c); }
-    }
-    toast(`💬 ${user} usou !pressa — PUM! Giobozo pisou forte e você derrubou ${fmt(drop)} facas!`, "chat");
-  }
-  if (cmd === "ajuda") { magnetPulse = 4; toast(`💬 ${user} usou !ajuda — ímã gigante por 4s!`, "chat"); }
 }
 let magnetPulse = 0;
 
@@ -1171,7 +1182,7 @@ window.addEventListener("keydown", e => {
   keys[e.key.toLowerCase()] = true;
   if (e.key.toLowerCase() === "e" && !e.repeat) { grabCd = GRAB_CD; handGrab(); }
   if (e.key === " " && !e.repeat) toggleRope();
-  if (e.key === "1") chatCommand("bagunca"); if (e.key === "2") chatCommand("pressa"); if (e.key === "3") chatCommand("ajuda");
+  if (TEST && e.key === "1") chatCommand("lentidao");   // atalho só no teste
 });
 window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
 // se o jogo perde o foco (Esc, clique fora, alt-tab), solta todas as teclas pra ele não andar sozinho
@@ -1232,7 +1243,9 @@ function updateClimb(dt) {
     elev.y += Math.sign(elev.target - elev.y) * Math.min(sp, Math.abs(elev.target - elev.y));
     elevPlat.position.y = elev.y + 0.15;
     if (Math.abs(elev.y - elev.target) < 0.01) {
-      if (elev.pending) { elev.pending = false; elev.ride = true; pmode = "elev"; elev.target = elev.wantUp ? BED.top : 0; }
+      if (elev.pending) { elev.pending = false;
+        // só embarca quem ainda está esperando do lado da plataforma (quem desistiu e saiu andando fica onde está)
+        if (elev.wantUp ? nearRopeBottom() : nearRopeTop()) { elev.ride = true; pmode = "elev"; elev.target = elev.wantUp ? BED.top : 0; } }
       else if (elev.ride) { elev.ride = false;
         if (elev.wantUp) { pmode = "bed"; player.position.set(BED.w / 2 - 1.5, BED.top + 0.55, ROPE_Z); }
         else { pmode = "floor"; player.position.set(ELEV_X + 2.4, 0.55, ROPE_Z); } }
@@ -1283,7 +1296,7 @@ function update(dt) {
   if (keys.w || keys.arrowup) fz += 1; if (keys.s || keys.arrowdown) fz -= 1;
   if (keys.a || keys.arrowleft) fx -= 1; if (keys.d || keys.arrowright) fx += 1;
   if (pmode === "rope") {           // na corda: W sobe, S desce
-    player.position.y += fz * (S.lv.climb >= 1 ? 10 : 4) * dt;
+    player.position.y += fz * (S.lv.climb >= 1 ? 10 : 4) * (slowT > 0 ? SLOW_MULT : 1) * dt;
     if (player.position.y >= BED.top + 0.55) { pmode = "bed"; player.position.set(BED.w / 2 - 1.5, BED.top + 0.55, ROPE_Z); }
     if (player.position.y <= 0.55) { pmode = "floor"; player.position.set(BED.w / 2 + 3, 0.55, ROPE_Z); }
   } else if ((fx || fz) && pmode !== "fly" && pmode !== "elev" && pmode !== "jet") {
@@ -1291,12 +1304,13 @@ function update(dt) {
     const right = new BABYLON.Vector3(fwd.z, 0, -fwd.x);
     const dir = fwd.scale(fz).add(right.scale(fx)).normalize();
     const running = keys.shift && fz > 0;           // Shift = corre (só pra frente)
-    player.position.addInPlace(dir.scale(stat("speed") * (running ? RUN_MULT : 1) * dt));
+    player.position.addInPlace(dir.scale(stat("speed") * (running ? RUN_MULT : 1) * (slowT > 0 ? SLOW_MULT : 1) * dt));
   }
   // corrida: câmera abre um pouquinho pra dar sensação de velocidade
-  const wantFov = BASE_FOV * (keys.shift && fz > 0 && pmode !== "rope" ? 1.12 : 1);
+  const wantFov = BASE_FOV * (keys.shift && fz > 0 && pmode !== "rope" ? 1.12 : 1) * (slowT > 0 ? 0.9 : 1);
   camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 8);
   updateClimb(dt);
+  if (pmode === "bed" && player.position.x < -BED.w / 2 + 0.6) player.position.x = -BED.w / 2 + 0.6;   // parede do armário
   if (pmode === "bed") {
     // passou da beirada: pula da cama e cai no chão
     const ex = Math.abs(player.position.x) - BED.w / 2, ez = Math.abs(player.position.z) - BED.l / 2;
@@ -1333,6 +1347,8 @@ function update(dt) {
         if (m === dl) player.position.x = o.x1 - 0.4; else if (m === dr) player.position.x = o.x2 + 0.4; else if (m === dn) player.position.z = o.z1 - 0.4; else player.position.z = o.z2 + 0.4;
       }
     }
+    player.position.x = BABYLON.Scalar.Clamp(player.position.x, ROOM.x1 + 0.5, ROOM.x2 - 0.5);   // nenhum móvel empurra pra dentro da parede
+    player.position.z = BABYLON.Scalar.Clamp(player.position.z, ROOM.z1 + 0.5, ROOM.z2 - 0.5);
     const fdx = px - FURNACE_POS.x, fdz = pz - FURNACE_POS.z;
     if (Math.abs(fdx) < 4.6 && Math.abs(fdz) < 3.6) { if (4.6 - Math.abs(fdx) < 3.6 - Math.abs(fdz)) player.position.x = FURNACE_POS.x + Math.sign(fdx) * 4.6; else player.position.z = FURNACE_POS.z + Math.sign(fdz) * 3.6; }
     updateJump(dt);
@@ -1340,13 +1356,17 @@ function update(dt) {
   }
   const promptEl = document.getElementById("prompt");
   const L = S.lv.climb;
-  promptEl.textContent = nearTele() ? "E · teletransporte pra cama 🌀" : pmode === "elev" ? "🛗 Elevador..." : pmode === "jet" ? "🚀 Segura Espaço..." : (L >= 2 && nearRopeBottom()) ? "E · chamar o elevador 🛗" : (L >= 2 && nearRopeTop()) ? "E · descer de elevador 🛗" : (L >= 3 && nearBedSide() && pmode === "floor") ? "Segura ESPAÇO · jetpack 🚀" : nearKit() && !hasGlove() ? (healing ? `🩹 Curando a mão... ${Math.floor(S.handHp / handMax() * 100)}% · E pausa` : S.handHp < handMax() ? "E · fazer curativo na mão 🩹" : "Kit de curativo") : nearPC() ? "E · usar o PC do Giobozo 🖥️" : nearFurnace() ? (dumping ? `🔥 Despejando... ${fmt(S.carrying)} na mochila · E pausa` : S.carrying > 0 ? `E · despejar ${fmt(S.carrying)} faca${S.carrying > 1 ? "s" : ""} na fornalha` : "Mochila vazia") : nearRopeTop() ? (L === 1 ? "ESPAÇO · descer pela escada" : "ESPAÇO · descer pela corda de lençol") : nearRopeBottom() ? (L === 1 ? "ESPAÇO · subir pela escada" : "ESPAÇO · subir pela corda") : pmode === "rope" ? "W sobe · S desce" : "";
+  promptEl.textContent = nearTele() ? "E · teletransporte pra cama 🌀" : pmode === "elev" ? "🛗 Elevador..." : pmode === "jet" ? "🚀 Segura Espaço..." : (L >= 2 && nearRopeBottom()) ? "E · chamar o elevador 🛗" : (L >= 2 && nearRopeTop()) ? "E · descer de elevador 🛗" : (L >= 3 && nearBedSide() && pmode === "floor") ? "Segura ESPAÇO · jetpack 🚀" : nearKit() && !hasGlove() ? (healing ? `🩹 Curando a mão... ${Math.floor(S.handHp / handMax() * 100)}%` : S.handHp < handMax() ? "E · fazer curativo na mão 🩹" : "Kit de curativo") : nearPC() ? "E · usar o PC do Giobozo 🖥️" : nearFurnace() ? (dumping ? `🔥 Despejando... ${fmt(S.carrying)} na mochila` : S.carrying > 0 ? `E · despejar ${fmt(S.carrying)} faca${S.carrying > 1 ? "s" : ""} na fornalha` : "Mochila vazia") : nearRopeTop() ? (L === 1 ? "ESPAÇO · descer pela escada" : "ESPAÇO · descer pela corda de lençol") : nearRopeBottom() ? (L === 1 ? "ESPAÇO · subir pela escada" : "ESPAÇO · subir pela corda") : pmode === "rope" ? "W sobe · S desce" : "";
   shake = Math.max(0, shake - dt * 2.5);
   camera.position.set(player.position.x + (Math.random() - 0.5) * shake * 0.3, player.position.y + EYE + (Math.random() - 0.5) * shake * 0.3, player.position.z);
   camera.rotation.x = BABYLON.Scalar.Clamp(camera.rotation.x, -1.3, 1.3);
 
   // sem coleta automática: só o !ajuda do chat puxa facas sozinho por alguns segundos
   magnetPulse = Math.max(0, magnetPulse - dt);
+  if (slowT > 0) { slowT -= dt; if (slowT <= 0) { slowT = 0; toast("🐇 Lentidão acabou — velocidade normal", ""); } }
+  // efeito na tela enquanto está lento
+  $("slowFx").classList.toggle("on", slowT > 0);
+  if (slowT > 0) $("slowTag").textContent = `🐢 LENTO · ${Math.ceil(slowT)}s · culpa do ${slowBy}`;
   radiusRing.isVisible = false;
   if (magnetPulse > 0) { grabAcc += 10 * dt; if (grabAcc >= 1) { const n = Math.floor(grabAcc); grabAcc -= n; grabKnives(n, stat("reach") * 3); } }
   for (let i = flying.length - 1; i >= 0; i--) {
@@ -1527,7 +1547,20 @@ function toast(text, cls = "") {
   $("toasts").appendChild(t); setTimeout(() => t.remove(), 2900);
 }
 
+// modo streamer: mostra pro chat se a Lentidão está liberada ou em cooldown
+function renderRewardTag() {
+  const el = $("rewardTag"); if (!el) return;
+  el.classList.toggle("hidden", !OPT.streamer);
+  if (!OPT.streamer) return;
+  const left = CHAT_CD - (performance.now() / 1000 - (chatLast.lentidao || -1e9));
+  const txt = left > 0 ? `🐢 Lentidão em cooldown · ${Math.ceil(left)}s` : "🐢 Lentidão liberada ✅";
+  if (el.textContent !== txt) el.textContent = txt;
+  el.classList.toggle("cd", left > 0);
+}
+// só troca o conteúdo do botão se mudou (trocar toda hora fazia o clique se perder)
+const setHtml = (el, html) => { if (el.__h !== html) { el.innerHTML = html; el.__h = html; } };
 function renderHud() {
+  renderRewardTag();
   $("bars").textContent = fmt(Math.floor(S.bars));
   $("carry").textContent = `${fmt(S.carrying)} / ${fmt(stat("capacity"))}`;
   $("bagHud").classList.toggle("full", S.carrying >= stat("capacity"));
@@ -1545,13 +1578,13 @@ function renderHud() {
       def.btn.disabled = menu !== "shop" || !next || S.bars < def.price;
       def.btn.classList.toggle("owned", have);
       def.btn.style.display = have || next ? "" : "none";   // só aparecem os comprados e o próximo da fila
-      def.btn.innerHTML = `<span class="upIc">${def.icon}</span><span class="upMain"><div class="name">${def.name}</div><div class="info">${def.info()}</div></span><span class="cost">${have ? "✔ comprado" : next ? `${fmt(def.price)} ${BAR}` : `🔒 ${fmt(def.price)} ${BAR}`}</span>`;
+      setHtml(def.btn, `<span class="upIc">${def.icon}</span><span class="upMain"><div class="name">${def.name}</div><div class="info">${def.info()}</div></span><span class="cost">${have ? "✔ comprado" : next ? `${fmt(def.price)} ${BAR}` : `🔒 ${fmt(def.price)} ${BAR}`}</span>`);
       continue;
     }
     const c = upCost(def, S.lv[key]);
     const maxed = def.max && S.lv[key] >= def.max;
     def.btn.disabled = menu !== "shop" || S.bars < c || maxed;
-    def.btn.innerHTML = `<span class="upIc">${def.icon || ""}</span><span class="upMain"><div class="name">${def.name} ${def.max ? "" : `<small>nv ${S.lv[key]}</small>`}</div><div class="info">${def.info(S.lv[key])}</div></span><span class="cost">${maxed ? "✔ comprado" : `${fmt(c)} ${BAR}`}</span>`;
+    setHtml(def.btn, `<span class="upIc">${def.icon || ""}</span><span class="upMain"><div class="name">${def.name} ${def.max ? "" : `<small>nv ${S.lv[key]}</small>`}</div><div class="info">${def.info(S.lv[key])}</div></span><span class="cost">${maxed ? "✔ comprado" : `${fmt(c)} ${BAR}`}</span>`);
   }
   $("shopBars").innerHTML = `Você tem ${fmt(Math.floor(S.bars))} ${BAR}`;
 }
@@ -1579,7 +1612,11 @@ if (S.__away > 10 && S.queue > 0) {           // progresso offline da fornalha
 }
 delete S.__away;
 if (S.over) newRun();
-buildBed(Math.max(0, GOAL - Math.floor(S.total) - Math.ceil(S.queue) - Math.ceil(S.carrying)), loadBed());
+// desenho dos montes mudou (montinhos na frente, gigante no fundo encostado na parede): cama salva com o desenho velho
+// é refeita uma vez com as mesmas facas que faltam (barras, upgrades e progresso ficam iguais)
+const BED_LAYOUT = "2", oldLayout = localStorage.getItem(BED_KEY + "-layout") !== BED_LAYOUT;
+buildBed(Math.max(0, GOAL - Math.floor(S.total) - Math.ceil(S.queue) - Math.ceil(S.carrying)), oldLayout ? null : loadBed());
+if (oldLayout) { localStorage.setItem(BED_KEY + "-layout", BED_LAYOUT); bedDirty = true; saveBed(); bedDirty = false; }
 bedReady = true;
 gioWalk = Math.pow(Math.min(1, S.total / GOAL), 0.6);
 let hudT = 0, saveT = 0, bedSaveT = 0;
@@ -1603,6 +1640,58 @@ $("quitBtn").onclick = () => { save(); openMenu("start"); $("startBtn").textCont
 $("shopClose").onclick = () => closeMenu();
 $("optSens").value = OPT.sens; $("optVol").value = OPT.vol;
 const saveOpt = () => localStorage.setItem("facas-opcoes", JSON.stringify(OPT));
+
+// ---------- modo streamer: o chat da Kick mexe no jogo ----------
+// Só estes comandos contam (o resto do chat, inclusive outros comandos com "!", é ignorado).
+const MENSAGEIRO = "https://giobozo-chat.cortesdobrasilraphael.workers.dev/";   // endereço do mensageiro na Cloudflare (pega a chave do chat da Kick)
+// Só recompensas de pontos de canal contam (pelo nome da recompensa na Kick). Mensagem de chat não dispara nada.
+const REWARDS = { "lentidão": "lentidao", "lentidao": "lentidao" };
+const CHAT_CD = 30;      // cooldown da lentidão: 30 s pra testar (versão final: 5–10 min)
+const chatLast = {};
+let chatWs = null, chatWant = false, chatRetry = 0, chatTimer = null, chatGen = 0;
+function chatShow(txt, cls) {
+  $("chatStatus").textContent = txt;
+  const b = $("chatBadge"); b.textContent = txt; b.className = cls || ""; b.classList.toggle("hidden", !OPT.streamer);
+}
+function rewardRedeemed(user, title) {
+  const cmd = REWARDS[String(title || "").trim().toLowerCase()];
+  if (!cmd || S.over || !started) return;
+  const now = performance.now() / 1000;
+  if (now - (chatLast[cmd] || -1e9) < CHAT_CD) return;
+  chatLast[cmd] = now; chatCommand(cmd, user);
+}
+async function chatConnect() {
+  chatStop(false); chatWant = true; const gen = ++chatGen;
+  const canal = (OPT.canal || "").trim().toLowerCase();
+  if (!canal) { chatShow("Digite seu usuário da Kick", "err"); return; }
+  if (!MENSAGEIRO) { chatShow("Mensageiro ainda não configurado", "err"); return; }
+  chatShow("Conectando ao chat de " + canal + "...");
+  let info = null;
+  try { const c = JSON.parse(localStorage.getItem("facas-chat") || "null"); if (c && c.canal === canal && Date.now() - c.t < 30 * 60 * 1000) info = c; } catch {}
+  if (!info) {
+    try { const r = await fetch(MENSAGEIRO + "?canal=" + encodeURIComponent(canal)); info = await r.json(); if (!r.ok) throw new Error(info.erro || r.status); }
+    catch (e) { if (gen === chatGen) { chatShow("❌ " + (e.message || "sem conexão"), "err"); chatRetryLater(gen); } return; }
+    info.t = Date.now(); try { localStorage.setItem("facas-chat", JSON.stringify(info)); } catch {}
+  }
+  if (gen !== chatGen) return;
+  const ws = new WebSocket(`wss://ws-${info.cluster}.pusher.com/app/${info.app_key}?protocol=7&client=js&version=8.4.0&flash=false`);
+  chatWs = ws;
+  ws.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.event === "pusher:error") localStorage.removeItem("facas-chat");   // chave velha: na reconexão pede outra
+    else if (m.event === "pusher:connection_established") ws.send(JSON.stringify({ event: "pusher:subscribe", data: { auth: "", channel: `chatroom_${info.chatroom}` } }));   // resgates de pontos chegam aqui
+    else if (m.event === "pusher_internal:subscription_succeeded") { chatRetry = 0; chatShow("🟢 Chat de " + info.canal, "on"); }
+    else if (m.event === "pusher:ping") ws.send(JSON.stringify({ event: "pusher:pong", data: {} }));
+    else if (m.event === "RewardRedeemedEvent") { try { const d = JSON.parse(m.data); rewardRedeemed(d.username, d.reward_title); } catch {} }
+  };
+  ws.onclose = () => { if (chatWs === ws) { chatWs = null; if (chatWant && gen === chatGen) { chatShow("Reconectando ao chat...", "err"); chatRetryLater(gen); } } };
+}
+function chatRetryLater(gen) { clearTimeout(chatTimer); const wait = Math.min(30, 2 ** chatRetry++) * 1000; chatTimer = setTimeout(() => { if (chatWant && gen === chatGen) chatConnect(); }, wait); }
+function chatStop(show = true) { chatWant = false; chatGen++; clearTimeout(chatTimer); if (chatWs) { const w = chatWs; chatWs = null; try { w.close(); } catch {} } if (show) chatShow("Desligado"); }
+$("optStreamer").checked = !!OPT.streamer; $("optCanal").value = OPT.canal || "";
+$("optStreamer").onchange = e => { OPT.streamer = e.target.checked; saveOpt(); if (OPT.streamer) chatConnect(); else chatStop(); };
+$("optCanal").onchange = e => { OPT.canal = e.target.value.trim().replace(/^@/, ""); e.target.value = OPT.canal; saveOpt(); chatRetry = 0; if (OPT.streamer) chatConnect(); };
+if (OPT.streamer) chatConnect(); else chatShow("Desligado");
 $("optSens").oninput = e => { OPT.sens = +e.target.value; saveOpt(); };
 $("optVol").oninput = e => { OPT.vol = +e.target.value; saveOpt(); if (master) master.gain.value = OPT.vol; };
 if (S.total > 0 || S.carrying > 0) $("startBtn").textContent = "Continuar";
