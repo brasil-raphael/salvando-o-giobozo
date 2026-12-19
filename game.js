@@ -90,6 +90,15 @@ function fmt(n) {
   return (n / u[i][1]).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + u[i][0];
 }
 
+// dinheiro (barras) com 2 casas, porque a faca vale mais que 1 com os upgrades; arredonda pra baixo pra nunca mostrar mais do que você tem
+function fmtMoney(n) {
+  n = Math.floor(n * 100 + 1e-6) / 100;
+  if (n < 1000) return n.toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  const u = [["K", 1e3], ["KK", 1e6], ["BI", 1e9], ["T", 1e12]];      // abreviado usa ponto: 1.23K · 2.5KK · 3BI · 4T (abaixo de mil: vírgula, 13,31)
+  let i = u.length - 1; while (n < u[i][1]) i--;
+  return (Math.floor(n / u[i][1] * 100) / 100).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + u[i][0];
+}
+
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
@@ -1937,7 +1946,7 @@ function renderRewardTag() {
 const setHtml = (el, html) => { if (el.__h !== html) { el.innerHTML = html; el.__h = html; } };
 function renderHud() {
   renderRewardTag();
-  $("bars").textContent = fmt(Math.floor(S.bars));
+  $("bars").textContent = fmtMoney(S.bars);
   $("carry").textContent = `${fmt(S.carrying)} / ${fmt(stat("capacity"))}`;
   $("bagHud").classList.toggle("full", S.carrying >= stat("capacity"));
   $("handHud").classList.toggle("hidden", hasGlove());
@@ -1960,7 +1969,7 @@ function renderHud() {
     def.btn.disabled = menu !== "shop" || S.bars < c || maxed;
     setHtml(def.btn, `<span class="upIc">${def.icon || ""}</span><span class="upMain"><div class="name">${def.name} ${def.max ? "" : `<small>nv ${S.lv[key]}</small>`}</div><div class="info">${def.info(S.lv[key])}</div></span><span class="cost">${maxed ? "✔ comprado" : `${fmt(c)} ${BAR}`}</span>`);
   }
-  $("shopBars").innerHTML = `Você tem ${fmt(Math.floor(S.bars))} ${BAR}`;
+  $("shopBars").innerHTML = `Você tem ${fmtMoney(S.bars)} ${BAR}`;
 }
 
 // ---------- início ----------
