@@ -531,7 +531,8 @@ function rollType(c, k, f = 1) {
 
 // câmera
 // primeira pessoa, na altura de uma formiga: a cama vira um continente
-const EYE = 0.65;    // olho a 1,2 do colchão: bichinho pequeno numa cama gigante
+const KNIFE_SCALE = 1.5;     // tamanho das facas da pilha e das que voam (era 1.6; só um pouquinho menor)
+const EYE = 1.5;    // olho a 1,2 do colchão: bichinho pequeno numa cama gigante
 const camera = new BABYLON.UniversalCamera("cam", player.position.add(new BABYLON.Vector3(0, EYE, 0)), scene);
 camera.setTarget(new BABYLON.Vector3(0, BED.top + 6, 6));
 camera.fov = 1.15; camera.minZ = 0.03;
@@ -564,6 +565,28 @@ for (const m of [player, cap, bag]) m.isVisible = false;
 
 // ---------- mão em primeira pessoa ----------
 const skinMat = mat("#e0a878"), sleeveMat = mat("#2563eb");
+// ---- corpo: duas pernas simples que aparecem quando você olha pra baixo (dá noção de altura e de escala) ----
+const BODY_ON = true, BODY_FWD = 0.0;     // BODY_FWD: o quanto as pernas ficam à frente do olho (0 = bem embaixo de você)
+const bodyRoot = new BABYLON.TransformNode("body", scene);
+const pantsMat = mat("#34425e"), shoeMat = mat("#1d1d22");
+const legs = [-1, 1].map(sx => {
+  const hip = new BABYLON.TransformNode("hip", scene); hip.parent = bodyRoot; hip.position.set(sx * 0.2, 0.74, 0);
+  const leg = BABYLON.MeshBuilder.CreateBox("leg", { width: 0.15, height: 0.74, depth: 0.17 }, scene); leg.parent = hip; leg.position.y = -0.37; leg.material = pantsMat;
+  const foot = BABYLON.MeshBuilder.CreateBox("foot", { width: 0.17, height: 0.1, depth: 0.32 }, scene); foot.parent = hip; foot.position.set(0, -0.68, 0.07); foot.material = shoeMat;
+  for (const m of [leg, foot]) { m.isPickable = false; m.alwaysSelectAsActiveMesh = true; }
+  return hip;
+});
+let bodyPhase = 0, bodyLast = new BABYLON.Vector3();
+function updateBody(dt) {
+  const ver = BODY_ON && started && !S.over && pmode !== "rope" && pmode !== "elev" && pmode !== "jet" && pmode !== "fly" && !menu;
+  bodyRoot.setEnabled(ver); if (!ver) return;
+  const yaw = camera.rotation.y, fx = Math.sin(yaw), fz = Math.cos(yaw);
+  bodyRoot.position.set(player.position.x + fx * BODY_FWD, player.position.y - 0.55 + 0.04, player.position.z + fz * BODY_FWD);
+  bodyRoot.rotation.y = yaw;
+  const sp = Math.hypot(player.position.x - bodyLast.x, player.position.z - bodyLast.z) / Math.max(dt, 1e-4); bodyLast.copyFrom(player.position);
+  const mov = Math.min(1, sp / 6); bodyPhase += Math.min(sp, 30) * dt * 0.9;
+  legs[0].rotation.x = Math.sin(bodyPhase) * 0.55 * mov; legs[1].rotation.x = -Math.sin(bodyPhase) * 0.55 * mov;
+}
 const hand = new BABYLON.TransformNode("hand", scene); hand.parent = camera;
 const HAND_REST = new BABYLON.Vector3(0.34, -0.3, 0.75);
 hand.position.copyFrom(HAND_REST); hand.rotation.set(0.3, -0.35, 0);
@@ -670,7 +693,7 @@ function updateDump(dt) {
       const n = Math.min(1, S.carrying), t = S.bagT.pop() ?? 0, v = KTYPES[t].mult * n;
       S.carrying -= n; S.queue += n; S.queueT.push(t);    // fila da fornalha, na ordem em que entrou
       if (toFurnace.length < 40) {
-        const f = flyBase.createInstance("tf"); f.isVisible = true; f.scaling.setAll(1.6);
+        const f = flyBase.createInstance("tf"); f.isVisible = true; f.scaling.setAll(KNIFE_SCALE);
         f.position.copyFrom(bagTop);
         f.rotation.set(Math.random() * 6, Math.random() * 6, 0); f.t = 0; f.from = f.position.clone();
         toFurnace.push(f);
@@ -857,7 +880,7 @@ function allocIdx(p) {
   return p.hi++;
 }
 const MB = r => P[r.t].mat;                 // buffer de posição da faca r
-const _m = new BABYLON.Matrix(), _q = new BABYLON.Quaternion(), _sc = new BABYLON.Vector3(1.6, 1.6, 1.6), _t = new BABYLON.Vector3();
+const _m = new BABYLON.Matrix(), _q = new BABYLON.Quaternion(), _sc = new BABYLON.Vector3(KNIFE_SCALE, KNIFE_SCALE, KNIFE_SCALE), _t = new BABYLON.Vector3();
 function setPose(r, c, y) {
   _t.set(cellX(c) + (Math.random() - 0.5) * CELL, y, cellZ(c) + (Math.random() - 0.5) * CELL);
   BABYLON.Quaternion.FromEulerAnglesToRef((Math.random() - 0.5) * 0.9, Math.random() * 6.28, (Math.random() - 0.5) * 0.9, _q);
@@ -1145,7 +1168,7 @@ function grabKnives(n, reach, manual = false) {
     S.carrying += 1; got += 1; S.lastDig = [player.position.x, player.position.z];
     touch(c); avalanche(c);
     if (flying.length < 25) {
-      const f = flyBases[r.t].createInstance("f"); f.isVisible = true; f.scaling.setAll(1.6);
+      const f = flyBases[r.t].createInstance("f"); f.isVisible = true; f.scaling.setAll(KNIFE_SCALE);
       f.position.copyFrom(lastGrab); f.rotation.y = Math.random() * 6;
       flying.push(f);
     }
@@ -1422,11 +1445,19 @@ function update(dt) {
     if (player.position.y <= 0.55) { player.position.y = 0.55; pmode = "floor"; shake = Math.min(1.2, fallV / 30); stomp(0.35); }
   }
   if (pmode === "bed") {
-    const groundY = Math.max(BED.top, colTop(cellAt(player.position.x, player.position.z))) + 0.55;
+    // altura do chão sob você, olhando também as casas em volta: quem sobe na pilha já "vê" a faca mais alta da frente
+    // e a câmera sobe junto, sem atravessar as primeiras camadas (principalmente correndo ou com o boost).
+    const pc = cellAt(player.position.x, player.position.z);
+    let top = colTop(pc);
+    if (pc >= 0) for (const n of neighbors(pc)) if (n >= 0) top = Math.max(top, colTop(n) - 0.2);
+    const groundY = Math.max(BED.top, top) + 0.55;
     updateJump(dt);
     const baseY = player.position.y - (player.__jh || 0);
     player.__jh = jumpH;
-    player.position.y = baseY + (groundY - baseY) * Math.min(1, dt * 10) + jumpH;
+    const rate = groundY > baseY ? 30 : 10;                 // sobe rápido; desce suave
+    let ny = baseY + (groundY - baseY) * Math.min(1, dt * rate);
+    if (ny < groundY - 0.12) ny = groundY - 0.12;            // nunca afunda abaixo da superfície (o olho fica sempre acima das facas)
+    player.position.y = ny + jumpH;
   } else if (pmode === "floor") {
     player.position.x = BABYLON.Scalar.Clamp(player.position.x, ROOM.x1 + 0.5, ROOM.x2 - 0.5);
     player.position.z = BABYLON.Scalar.Clamp(player.position.z, ROOM.z1 + 0.5, ROOM.z2 - 0.5);
@@ -1453,6 +1484,7 @@ function update(dt) {
   shake = Math.max(0, shake - dt * 2.5);
   camera.position.set(player.position.x + (Math.random() - 0.5) * shake * 0.3, player.position.y + EYE + (Math.random() - 0.5) * shake * 0.3, player.position.z);
   camera.rotation.x = BABYLON.Scalar.Clamp(camera.rotation.x, -1.3, 1.3);
+  updateBody(dt);
 
   // sem coleta automática: só o !ajuda do chat puxa facas sozinho por alguns segundos
   magnetPulse = Math.max(0, magnetPulse - dt);
