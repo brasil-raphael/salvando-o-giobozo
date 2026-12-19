@@ -203,18 +203,24 @@ const blackMat = mat("#121216");
 let gioTex = new BABYLON.DynamicTexture("gioTex", { width: 64, height: 36 }, scene);   // reserva (cinza) até o vídeo carregar
 { const g0 = gioTex.getContext(); g0.fillStyle = "#23202e"; g0.fillRect(0, 0, 64, 36); gioTex.update(); }
 const gioScreenMat = new BABYLON.StandardMaterial("gioScreenMat", scene); gioScreenMat.diffuseTexture = gioTex; gioScreenMat.emissiveTexture = gioTex; gioScreenMat.emissiveColor = new BABYLON.Color3(1, 1, 1); gioScreenMat.specularColor = new BABYLON.Color3(0, 0, 0); gioScreenMat.backFaceCulling = false;
-{ const vt = new BABYLON.VideoTexture("gioVideo", ["tela-giobozo-leve.mp4", "tela-giobozo-leve.webm"], scene, false, false, BABYLON.Texture.TRILINEAR_SAMPLINGMODE, { autoPlay: true, loop: true, muted: true, autoUpdateTexture: true });
-  vt.vScale = 0.9; vt.vOffset = 0.05;                     // o vídeo (1,62:1) é um pouco mais "quadrado" que a tela (1,8:1): corta um pouco de cima e de baixo
+// cada monitor toca um vídeo em loop (textura de vídeo direto na placa de vídeo); vScale corta um pouco de cima/baixo pra encher a tela
+function monitorVideo(name, srcs, mat, vScale) {
+  const vt = new BABYLON.VideoTexture(name, srcs, scene, false, false, BABYLON.Texture.TRILINEAR_SAMPLINGMODE, { autoPlay: true, loop: true, muted: true, autoUpdateTexture: true });
+  vt.vScale = vScale; vt.vOffset = (1 - vScale) / 2;
   vt.video.style.cssText = "position:fixed;left:-9999px;top:0;width:8px;height:8px"; document.body.appendChild(vt.video);   // no DOM, o navegador trata como vídeo normal (não segura o quadro)
   vt.video.playsInline = true; vt.video.setAttribute("playsinline", ""); const go = () => { vt.video.play().catch(() => {}); }; vt.video.addEventListener("canplay", go); go();
   addEventListener("pointerdown", go, { once: true }); addEventListener("keydown", go, { once: true });
-  gioScreenMat.diffuseTexture = vt; gioScreenMat.emissiveTexture = vt; }
+  mat.diffuseTexture = vt; mat.emissiveTexture = vt; return vt;
+}
+monitorVideo("gioVideo", ["tela-giobozo-leve.mp4", "tela-giobozo-leve.webm"], gioScreenMat, 0.9);      // monitor menor: o GIF do Giobozo (1,62:1 numa tela 1,8:1)
+const mainScreenMat = new BABYLON.StandardMaterial("mainScreenMat", scene); mainScreenMat.emissiveColor = new BABYLON.Color3(1, 1, 1); mainScreenMat.specularColor = new BABYLON.Color3(0, 0, 0); mainScreenMat.backFaceCulling = false;
+monitorVideo("mainVideo", ["tela-principal.mp4", "tela-principal.webm"], mainScreenMat, 0.94);          // monitor principal (o grande, da loja): o vídeo novo (16:9 numa tela 1,8:1)
 for (const [oz, w] of [[-16, 26], [12, 30]]) {
   box("monStand", 4, 1, 6, DX + 4, DTOP + 1, DZ + oz, blackMat);
   box("monNeck", 1.2, 6, 1.2, DX + 5, DTOP + 4, DZ + oz, blackMat);
   box("monFrame", 1.2, w * 0.58, w, DX + 4, DTOP + 7 + w * 0.29, DZ + oz, blackMat);
   const s = BABYLON.MeshBuilder.CreatePlane("screen", { width: w - 1.4, height: w * 0.58 - 1.4 }, scene);
-  s.position.set(DX + 3.3, DTOP + 7 + w * 0.29, DZ + oz); s.rotation.y = -Math.PI / 2; s.material = oz < 0 ? gioScreenMat : screenMat;
+  s.position.set(DX + 3.3, DTOP + 7 + w * 0.29, DZ + oz); s.rotation.y = Math.PI / 2; s.material = oz < 0 ? gioScreenMat : mainScreenMat;
 }
 box("keyboard", 6, 0.8, 18, DX - 6, DTOP + 1, DZ + 6, blackMat);
 const keyGlow = mat("#7a1fff", "#5a0fd0"); box("keyGlow", 6.2, 0.2, 18.2, DX - 6, DTOP + 0.6, DZ + 6, keyGlow, false);
