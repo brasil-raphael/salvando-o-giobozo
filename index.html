@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Salvando o Giobozo — playtest</title>
+  <link rel="stylesheet" href="style.css?v=1">
+  <style>
+    .up.owned:disabled { opacity: 1; border-color: #22c55e; background: rgba(34,197,94,.12); }
+    .up.owned .cost { color: #4ade80; font-weight: 700; }
+    .up.later:disabled { opacity: .35; }
+  </style>
+  <script src="https://cdn.babylonjs.com/babylon.js"></script>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="hud"><span class="ingot hudIngot"></span><span id="bars">0</span></div>
+  <div id="handHud"><span class="handIc">✋</span><div id="handBar"><div id="handFill"></div><span id="handNum">10 / 10</span></div></div>
+  <div id="cutFlash"></div>
+  <div id="bagHud"><span class="bagIc">🎒</span><span id="carry">0 / 1</span></div>
+
+  <div id="giobozo">
+    <div id="nightLabel">Noite 1</div>
+    <div id="gioText">Giobozo deita em 50s</div>
+    <div id="gioBar"><div id="gioFill"></div></div>
+    <div id="bedCount">Facas na cama: 0</div>
+  </div>
+
+  <div id="shopModal" class="overlay hidden">
+    <div id="shop">
+      <div class="shopHead"><h2 id="shopTitle">Upgrades</h2><span id="shopBars"></span></div>
+      <div class="shopBody"><div id="shopTabs"></div><div id="upgrades"></div></div>
+      <div class="shopFoot"><span id="shopHint"></span><button id="shopClose">Fechar</button></div>
+    </div>
+  </div>
+
+  <div id="pauseMenu" class="overlay hidden">
+    <div class="menuBox">
+      <h1>Pausado</h1>
+      <button id="resumeBtn" class="big">Continuar</button>
+      <button id="saveBtn">💾 Salvar agora</button>
+      <div class="opts">
+        <b>Opções</b>
+        <label>Sensibilidade do mouse <input id="optSens" type="range" min="0.3" max="2.5" step="0.05"></label>
+        <label>Volume <input id="optVol" type="range" min="0" max="1" step="0.05"></label>
+      </div>
+      <button id="quitBtn">Sair</button>
+    </div>
+  </div>
+
+  <div id="startScreen" class="overlay hidden">
+    <div class="menuBox">
+      <h1>Salvando o Giobozo</h1>
+      <p>1.000.000 de facas na cama. Derreta todas antes do Giobozo deitar.</p>
+      <button id="startBtn" class="big">Jogar</button>
+      <p class="small">WASD anda · Shift corre · mouse olha · E pega / despeja / usa o PC (escrivaninha) · Espaço pula / desce a corda · Tab vê upgrades · Esc pausa</p>
+    </div>
+  </div>
+
+  <div id="saveIcon">💾</div>
+
+  <div id="chatSim">
+    <b>Simular chat (teste)</b>
+    <button data-cmd="bagunca">1 · !bagunça</button>
+    <button data-cmd="pressa">2 · !pressa</button>
+    <button data-cmd="ajuda">3 · !ajuda</button>
+  </div>
+
+  <div id="help">E pega · Espaço pula / desce a corda · E na fornalha despeja 🔥 · upgrades no PC do Giobozo 🖥️ · Tab vê upgrades · Esc pausa</div>
+
+  <div id="crosshair"></div>
+  <div id="prompt"></div>
+  <div id="pop"></div>
+  <div id="toasts"></div>
+
+  <div id="packModal" class="hidden">
+    <div class="card" id="packCard">
+      <div id="packRarity">...</div>
+      <div id="packName">...</div>
+      <div id="packDesc"></div>
+      <button id="packClose">Pegar</button>
+    </div>
+  </div>
+
+  <button id="resetBtn" title="Apagar progresso">Resetar</button>
+
+  <script src="game.js?v=1"></script>
+</body>
+</html>

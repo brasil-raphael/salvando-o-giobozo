@@ -1,0 +1,1609 @@
+// Um Milhão de Facas — piloto
+// Cate as facas da cama, derreta na fornalha, vire barras de aço, compre upgrades.
+// Uma noite só: derreta 1 milhão de facas antes do Giobozo deitar.
+// Ele NUNCA deita na cama suja: vai chegando mais perto conforme você progride, só pra dar medo.
+
+const TEST = new URLSearchParams(location.search).has("teste");   // ?teste = save separado (nunca mexe no save de verdade)
+const KEY = TEST ? "facas-teste" : "facas-save", BED_KEY = TEST ? "facas-teste-bed" : "facas-bed", BEDV_KEY = BED_KEY + "-v";
+const GOAL = 1_000_000;                        // a montanha inteira
+const BED = { w: 80, l: 116, top: 18 };          // colchão: largura (x), comprimento (z), altura do topo
+const FURNACE_POS = new BABYLON.Vector3(BED.w / 2 + 16, 0, -BED.l / 2 + 10);   // no chão do quarto
+const ROPE_Z = -BED.l / 2 + 24;                // corda de lençol pendurada na lateral da cama
+const ROOM = { x1: -BED.w / 2 - 15, x2: BED.w / 2 + 60, z1: -BED.l / 2 - 115, z2: BED.l / 2 + 5 };
+const GIO_SCALE = 13;                          // Giobozo Godzilla (~165 de altura; você tem 1)
+const DOOR_POS = new BABYLON.Vector3(20, 0, -BED.l / 2 - 105);   // entra pela porta da frente
+const BEDSIDE_POS = new BABYLON.Vector3(0, 0, -BED.l / 2 - 38);  // para no pé da cama, olhando pra você
+const CELL = 0.75, LAYER = 0.33;               // grade da pilha e altura de cada camada
+const STOMP_EVERY = 22;                        // a cada ~X segundos ele dá uns passos (PUM PUM PUM)
+
+// ---------- estado ----------
+// loja do PC: separada por categorias (Pá, Ímã e Aspirador ainda são ideias, aparecem trancadas)
+const UPGRADES = {
+  eu:       { title: "Eu",       icon: "🏃", items: {
+    speed:    { name: "Tênis", icon: "👟",   base: 8,  growth: 1.55, info: l => `velocidade ${fmt(stat("speed"))}` },
+  }},
+  mochila:  { title: "Mochila",  icon: "🎒", items: {
+    capacity: { name: "Mochila maior", icon: '🎒<b class="badge plus">+</b>', base: 5, growth: 1.6, info: l => `carrega ${fmt(stat("capacity"))} faca${stat("capacity") > 1 ? "s" : ""}` },
+  }},
+  subida:   { title: "Subida",   icon: "🪜", items: {
+    // uma linha por item: comprados ficam na lista com ✔ (preços provisórios)
+    climb1: { step: 1, name: "Escada",         icon: "🪜", price: 40,    info: () => "sobe bem mais rápido que a corda de lençol" },
+    climb2: { step: 2, name: "Elevador",       icon: "🛗", price: 160,   info: () => "aperta E e ele sobe sozinho" },
+    climb3: { step: 3, name: "Jetpack",        icon: "🚀", price: 640,   info: () => "segura Espaço do lado da cama e voa pra cima" },
+    climb4: { step: 4, name: "Trampolim",      icon: "🤸", price: 2560,  info: () => "pula nele e é arremessado até a cama" },
+    climb5: { step: 5, name: "Teletransporte", icon: "🌀", price: 10240, info: () => "E na plataforma e você aparece na cama na hora" },
+  }},
+  mao:      { title: "Mão",      icon: "✋", items: {
+    // toda ferramenta terá estes 2 upgrades separados: quantas pega por vez e alcance
+    radius:   { name: "Mão cheia", icon: '<span class="fan"><i>🔪</i><i>🔪</i><i>🔪</i></span><b class="badge">×3</b>', base: 15, growth: 1.7, info: l => `pega ${fmt(stat("grab"))} faca${stat("grab") > 1 ? "s" : ""} por vez` },
+    hp:       { name: "Mão calejada", icon: "❤️", base: 20, growth: 1.6, info: l => `a mão aguenta ${fmt(stat("handHp"))} de vida (${Math.floor(stat("handHp") / CUT)} pegadas)` },
+    heal:     { name: "Curativo rápido", icon: "🩹", base: 12, growth: 1.6, info: l => `cura a mão em ${(handMax() / stat("heal")).toFixed(1)}s` },
+    glove:    { name: "Luva anti-corte", icon: "🧤", base: 5000, growth: 1, max: 1, info: l => l > 0 ? "nunca mais se corta" : "nunca mais se corta (valor provisório)" },
+    reach:    { name: "Braço longo", icon: '<span class="reachIc">🤚<i></i></span>', base: 10, growth: 1.6, info: l => `alcance ${stat("reach").toFixed(1)}` },
+  }},
+  pa:       { title: "Pá",       icon: "🪏", locked: true, items: {} },
+  ima:      { title: "Ímã",      icon: "🧲", locked: true, items: {} },
+  aspirador:{ title: "Aspirador", icon: "🌀", locked: true, items: {} },
+  fornalha: { title: "Fornalha", icon: "🔥", items: {
+    melt:     { name: "Fogo mais forte", icon: "🔥", base: 10, growth: 1.6, info: l => `${fmt(stat("melt"))} facas/s` },
+    yield:    { name: "Molde melhor", icon: "🧪",    base: 30, growth: 1.35, info: l => `cada faca vale ${stat("yield").toFixed(2).replace(".", ",")} barra (+10% por nível)` },
+    dump:     { name: "Despejo rápido", icon: "⏩",  base: 12, growth: 1.6, info: l => `joga ${fmt(stat("dump"))} facas/s na fornalha` },
+  }},
+};
+const BAR = '<span class="ingot"></span>';   // ícone de barra de aço
+
+const defaultState = () => ({
+  bars: 0, total: 0, elapsed: 0, over: false, carrying: 0, bagT: [], queue: 0, queueT: [], meltAcc: 0, packs: 0, handHp: 10,
+  lv: { climb: 0, speed: 0, capacity: 0, radius: 0, reach: 0, glove: 0, heal: 0, hp: 0, melt: 0, yield: 0, dump: 0 },
+  perk: { climb: 1, speed: 1, capacity: 1, radius: 1, reach: 1, glove: 1, heal: 1, hp: 1, melt: 1, yield: 1, dump: 1 },
+  savedAt: Date.now(),
+});
+let S = load();
+
+function stat(k) {
+  const key = k === "grab" ? "radius" : k, l = S.lv[key], m = S.perk[key];
+  switch (k) {
+    case "speed":    return 6 * Math.pow(1.15, l) * m;
+    case "capacity": return Math.floor((1 + 3 * l * Math.pow(1.3, l)) * m);
+    case "grab":     return Math.max(1, Math.floor((l === 0 ? 1 : 2 * Math.pow(1.5, l - 1)) * m));   // facas por pegada
+    case "reach":    return (2.6 + l * 0.35) * m;                 // alcance da mão/ferramenta
+    case "radius":   return l;
+    case "melt":     return 0.5 * Math.pow(1.4, l) * m;
+    case "yield":    return Math.pow(1.1, l) * m;                           // +10% composto por nível
+    case "heal":     return stat("handHp") / 8 * Math.pow(1.35, l) * m;     // vida por segundo no kit (cura completa ~8s no nível 0)
+    case "handHp":   return Math.floor(10 + S.lv.hp * 4 * S.perk.hp);        // vida máxima da mão: 10, 14, 18...
+    case "dump":     return 2 * Math.pow(1.35, l) * m;                       // facas/s jogadas na fornalha
+  }
+}
+const upCost = (def, l) => Math.ceil(def.base * Math.pow(def.growth, l));
+const packCost = () => Math.ceil(50 * Math.pow(1.5, S.packs));
+
+function fmt(n) {
+  if (n < 1000) return (Math.round(n * 10) / 10).toLocaleString("pt-BR");
+  const u = [["", 1], ["K", 1e3], ["M", 1e6], ["B", 1e9], ["T", 1e12]];
+  let i = u.length - 1; while (n < u[i][1]) i--;
+  return (n / u[i][1]).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + u[i][0];
+}
+
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY));
+    if (!s) return defaultState();
+    const d = defaultState();
+    const st = { ...d, ...s, lv: { ...d.lv, ...s.lv }, perk: { ...d.perk, ...s.perk } };
+    // fornalha continua derretendo enquanto você está fora
+    const away = Math.min((Date.now() - (s.savedAt || Date.now())) / 1000, 8 * 3600);
+    st.__away = away;
+    return st;
+  } catch { return defaultState(); }
+}
+function saveProgress() { if (resetting) return; S.savedAt = Date.now(); localStorage.setItem(KEY, JSON.stringify(S)); }
+function save() { if (resetting) return; saveProgress(); if (typeof saveBed === "function" && bedReady) { saveBed(); bedDirty = false; } }
+var bedReady = false;
+
+// ---------- cena ----------
+const canvas = document.getElementById("game");
+const engine = new BABYLON.Engine(canvas, true, { preserveDrawingBuffer: false, stencil: true });
+const scene = new BABYLON.Scene(engine);
+scene.clearColor = new BABYLON.Color4(0.1, 0.08, 0.16, 1);
+
+const mat = (hex, emissive) => {
+  const m = new BABYLON.StandardMaterial("m" + hex, scene);
+  m.diffuseColor = BABYLON.Color3.FromHexString(hex);
+  m.specularColor = new BABYLON.Color3(0.1, 0.1, 0.1);
+  if (emissive) m.emissiveColor = BABYLON.Color3.FromHexString(emissive);
+  return m;
+};
+
+const hemi = new BABYLON.HemisphericLight("h", new BABYLON.Vector3(0.2, 1, 0.1), scene);
+hemi.intensity = 0.75;
+hemi.groundColor = new BABYLON.Color3(0.25, 0.2, 0.35);
+const sun = new BABYLON.DirectionalLight("d", new BABYLON.Vector3(-0.5, -1, 0.4), scene);
+sun.position = new BABYLON.Vector3(20, 40, -20);
+sun.intensity = 0.6;
+const shadows = new BABYLON.ShadowGenerator(1024, sun);
+shadows.usePercentageCloserFiltering = true;
+
+// ---------- quarto do Giobozo (baseado nas fotos) ----------
+const RW = ROOM.x2 - ROOM.x1, RL = ROOM.z2 - ROOM.z1, RCX = (ROOM.x1 + ROOM.x2) / 2, RCZ = (ROOM.z1 + ROOM.z2) / 2;
+const WALL_H = 240;
+const floor = BABYLON.MeshBuilder.CreateGround("floor", { width: RW + 4, height: RL + 4 }, scene);
+floor.position.set(RCX, 0, RCZ); floor.material = mat("#bdb9b1"); floor.receiveShadows = true;
+const wallMat = mat("#dfe2e7");
+const wall = (w, d, x, z) => { const m = BABYLON.MeshBuilder.CreateBox("wall", { width: w, height: WALL_H, depth: d }, scene); m.position.set(x, WALL_H / 2, z); m.material = wallMat; m.receiveShadows = true; return m; };
+wall(RW + 4, 2, RCX, ROOM.z2 + 1); wall(RW + 4, 2, RCX, ROOM.z1 - 1);
+wall(2, RL + 4, ROOM.x1 - 1, RCZ); wall(2, RL + 4, ROOM.x2 + 1, RCZ);
+const box = (name, w, h, d, x, y, z, m, cast = true) => {
+  const b = BABYLON.MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
+  b.position.set(x, y, z); b.material = m; b.receiveShadows = true; if (cast) shadows.addShadowCaster(b); return b;
+};
+// porta branca com maçaneta
+const whiteMat = mat("#f2f2f0"), metalMat = mat("#9aa0a6");
+box("door", 70, 165, 1.5, DOOR_POS.x, 82.5, ROOM.z1 + 0.2, whiteMat, false);
+box("knob", 8, 1.5, 3, DOOR_POS.x - 26, 78, ROOM.z1 + 2, metalMat, false);
+
+// objetos sólidos no chão (o jogador não atravessa)
+const solids = [];
+const solid = (x1, x2, z1, z2, on) => solids.push({ x1, x2, z1, z2, on });   // on(): só bloqueia quando esse objeto existe
+
+// cortina preta atrás da cama (janela)
+const curtainMat = mat("#1a1a1f"); curtainMat.specularColor = new BABYLON.Color3(0.15, 0.15, 0.18);
+for (let x = -46; x <= 46; x += 4) {
+  const f = BABYLON.MeshBuilder.CreateCylinder("fold", { diameter: 4.6, height: WALL_H - 40, tessellation: 8 }, scene);
+  f.scaling.z = 0.6; f.position.set(x, (WALL_H - 40) / 2 + 20, ROOM.z2 - 2.5); f.material = curtainMat;
+}
+
+// guarda-roupa de madeira listrada (canto da frente, à esquerda), uma porta aberta com roupas
+const woodTex = new BABYLON.DynamicTexture("woodTex", { width: 256, height: 512 }, scene);
+{ const g = woodTex.getContext(); g.fillStyle = "#a9773f"; g.fillRect(0, 0, 256, 512);
+  for (let i = 0; i < 70; i++) { g.strokeStyle = Math.random() < 0.5 ? "rgba(70,40,15,.55)" : "rgba(200,150,90,.4)"; g.lineWidth = 1 + Math.random() * 3; const x = Math.random() * 256;
+    g.beginPath(); g.moveTo(x, 0); for (let y = 0; y <= 512; y += 32) g.lineTo(x + Math.sin(y / 60 + i) * 4, y); g.stroke(); }
+  woodTex.update(); }
+const wardWood = new BABYLON.StandardMaterial("wardWood", scene); wardWood.diffuseTexture = woodTex; wardWood.specularColor = new BABYLON.Color3(0.1, 0.1, 0.1);
+const WX = ROOM.x1 + 11, WZ = ROOM.z1 + 55, WH = 78, WW = 56;
+box("wardBack", 2, WH, WW, ROOM.x1 + 1, WH / 2, WZ, wardWood);
+box("wardTop", 22, 2, WW, WX, WH, WZ, wardWood);
+box("wardSideA", 22, WH, 2, WX, WH / 2, WZ - WW / 2, wardWood);
+box("wardSideB", 22, WH, 2, WX, WH / 2, WZ + WW / 2, wardWood);
+box("wardDoor", 1.5, WH - 2, WW / 2, WX + 11, WH / 2, WZ - WW / 4, wardWood);          // porta fechada (metade)
+box("wardDrawer1", 20, 7, WW / 2 - 2, WX, 5, WZ + WW / 4, whiteMat);                   // gavetas brancas
+box("wardDrawer2", 20, 7, WW / 2 - 2, WX, 13, WZ + WW / 4, whiteMat);
+box("wardShelf", 20, 1, WW / 2 - 2, WX, 17, WZ + WW / 4, whiteMat, false);
+box("wardRod", 1, 1, WW / 2 - 2, WX, WH - 8, WZ + WW / 4, metalMat, false);
+const clothes = ["#f4f4f2", "#9a9a9e", "#c0272d", "#f1c40f", "#2e5fa8", "#ffffff", "#15151a", "#2b3a55", "#1f2b44", "#3c5a82", "#20232b"];
+clothes.forEach((c, i) => {
+  const len = 30 + Math.random() * 22, z = WZ + 2 + i * (WW / 2 - 6) / clothes.length;
+  box("cloth", 14, len, 1.6, WX, WH - 9 - len / 2, z, mat(c));
+});
+solid(ROOM.x1, ROOM.x1 + 22, WZ - WW / 2 - 1, WZ + WW / 2 + 1);
+
+// escrivaninha de tampo de vidro preto, parede da direita
+const DX = ROOM.x2 - 13, DZ = 22, DTOP = 25;
+const glassMat = mat("#0d0e12"); glassMat.specularColor = new BABYLON.Color3(0.9, 0.9, 0.9); glassMat.specularPower = 90;
+const deskWood = mat("#8a5a2b");
+box("deskTop", 26, 1.2, 64, DX, DTOP, DZ, glassMat);
+box("deskEdge", 26.6, 1, 64.6, DX, DTOP - 1, DZ, deskWood);
+for (const [ox, oz] of [[-11, -30], [11, -30], [-11, 30], [11, 30]]) box("deskLeg", 1.5, DTOP - 1.5, 1.5, DX + ox, (DTOP - 1.5) / 2, DZ + oz, deskWood);
+// dois monitores
+const screenTex = new BABYLON.DynamicTexture("screenTex", { width: 256, height: 160 }, scene);
+{ const g = screenTex.getContext(); g.fillStyle = "#23202e"; g.fillRect(0, 0, 256, 160); g.fillStyle = "#53fc18"; g.fillRect(8, 8, 40, 10);
+  for (let i = 0; i < 14; i++) { g.fillStyle = `rgba(255,255,255,${0.15 + Math.random() * 0.3})`; g.fillRect(8, 26 + i * 9, 60 + Math.random() * 150, 4); } screenTex.update(); }
+const screenMat = new BABYLON.StandardMaterial("screenMat", scene); screenMat.diffuseTexture = screenTex; screenMat.emissiveTexture = screenTex;
+const blackMat = mat("#121216");
+for (const [oz, w] of [[-16, 26], [12, 30]]) {
+  box("monStand", 4, 1, 6, DX + 4, DTOP + 1, DZ + oz, blackMat);
+  box("monNeck", 1.2, 6, 1.2, DX + 5, DTOP + 4, DZ + oz, blackMat);
+  box("monFrame", 1.2, w * 0.58, w, DX + 4, DTOP + 7 + w * 0.29, DZ + oz, blackMat);
+  const s = BABYLON.MeshBuilder.CreatePlane("screen", { width: w - 1.4, height: w * 0.58 - 1.4 }, scene);
+  s.position.set(DX + 3.3, DTOP + 7 + w * 0.29, DZ + oz); s.rotation.y = -Math.PI / 2; s.material = screenMat;
+}
+box("keyboard", 6, 0.8, 18, DX - 6, DTOP + 1, DZ + 6, blackMat);
+const keyGlow = mat("#7a1fff", "#5a0fd0"); box("keyGlow", 6.2, 0.2, 18.2, DX - 6, DTOP + 0.6, DZ + 6, keyGlow, false);
+const mic = BABYLON.MeshBuilder.CreateCylinder("mic", { diameter: 2.4, height: 7 }, scene); mic.position.set(DX - 2, DTOP + 4.5, DZ - 2); mic.material = blackMat;
+box("micBase", 4, 0.6, 4, DX - 2, DTOP + 0.9, DZ - 2, blackMat);
+const pad = BABYLON.MeshBuilder.CreateSphere("pad", { diameter: 5, segments: 8 }, scene); pad.scaling.set(0.7, 0.35, 1); pad.position.set(DX - 6, DTOP + 1.4, DZ - 14); pad.material = whiteMat;
+const bowl = BABYLON.MeshBuilder.CreateCylinder("bowl", { diameterTop: 7, diameterBottom: 4, height: 2.5 }, scene); bowl.position.set(DX - 2, DTOP + 1.9, DZ + 28); bowl.material = mat("#3fae3a");
+solid(DX - 13, ROOM.x2, DZ - 32, DZ + 32);
+// gabinete gamer no chão, do lado da escrivaninha: é aqui que se compra upgrade
+const PC_POS = new BABYLON.Vector3(ROOM.x2 - 8, 0, DZ - 42);
+box("pcCase", 11, 22, 18, PC_POS.x, 11, PC_POS.z, blackMat);
+const rgbMat = mat("#a855f7", "#a855f7"), rgbMat2 = mat("#22d3ee", "#22d3ee");
+box("pcGlass", 0.3, 18, 14, PC_POS.x - 5.6, 11.5, PC_POS.z, mat("#1d1530", "#140c26"), false);
+box("pcStripA", 0.4, 18, 0.5, PC_POS.x - 5.7, 11.5, PC_POS.z - 7, rgbMat, false);
+box("pcStripB", 0.4, 18, 0.5, PC_POS.x - 5.7, 11.5, PC_POS.z + 7, rgbMat2, false);
+for (const y of [6, 12, 18]) {
+  const fan = BABYLON.MeshBuilder.CreateTorus("pcFan", { diameter: 4.5, thickness: 0.5, tessellation: 24 }, scene);
+  fan.rotation.z = Math.PI / 2; fan.position.set(PC_POS.x - 5.8, y, PC_POS.z - 2.5); fan.material = y === 12 ? rgbMat2 : rgbMat;
+}
+box("pcPower", 0.4, 0.8, 0.8, PC_POS.x - 5.7, 21, PC_POS.z + 5, mat("#4ade80", "#4ade80"), false);
+solid(PC_POS.x - 5.5, ROOM.x2, PC_POS.z - 9, PC_POS.z + 9);
+
+// cadeira gamer preta (sem marca)
+const chairMat = mat("#17171b"); chairMat.specularColor = new BABYLON.Color3(0.3, 0.3, 0.3);
+const CX = DX - 26, CZ = DZ + 4;
+box("chairSeat", 18, 4, 18, CX, 16, CZ, chairMat);
+box("chairBack", 4, 34, 18, CX - 9, 34, CZ, chairMat).rotation.z = -0.12;
+box("chairHead", 4, 8, 12, CX - 11, 54, CZ, chairMat).rotation.z = -0.12;
+for (const oz of [-10, 10]) box("chairArm", 12, 2, 3, CX + 1, 23, CZ + oz, chairMat);
+const pole = BABYLON.MeshBuilder.CreateCylinder("pole", { diameter: 2.5, height: 12 }, scene); pole.position.set(CX, 8, CZ); pole.material = metalMat;
+for (let a = 0; a < 5; a++) { const leg = box("chairFoot", 12, 1.2, 1.6, CX + Math.cos(a * 1.257) * 6, 1.5, CZ + Math.sin(a * 1.257) * 6, chairMat); leg.rotation.y = -a * 1.257; }
+solid(CX - 12, CX + 10, CZ - 11, CZ + 11);
+
+// criado-mudo de madeira com gavetas, ao lado da cabeceira
+const NX = BED.w / 2 + 11, NZ = BED.l / 2 - 6;
+box("night", 16, 22, 14, NX, 11, NZ, deskWood);
+box("nightTop", 16.4, 1, 14.4, NX, 22.4, NZ, glassMat);
+box("nightDrawer", 0.6, 8, 12, NX - 8.2, 15, NZ, mat("#a36d38"));
+box("nightDrawer2", 0.6, 8, 12, NX - 8.2, 5.5, NZ, mat("#a36d38"));
+box("papers", 9, 2.5, 10, NX + 1, 24, NZ, mat("#e9e2cf"));
+solid(NX - 8, NX + 8, NZ - 7, NZ + 7);
+// kit de primeiros socorros no chão, encostado no criado-mudo: E cura a mão
+const KIT_POS = new BABYLON.Vector3(NX - 2, 0, NZ - 8.2);
+box("kit", 2.2, 1.5, 1.1, KIT_POS.x, 0.75, KIT_POS.z, mat("#f4f4f4"));
+box("kitCrossA", 0.9, 0.28, 0.05, KIT_POS.x, 0.78, KIT_POS.z - 0.57, mat("#e11d2a", "#7a0a10"), false);
+box("kitCrossB", 0.28, 0.9, 0.05, KIT_POS.x, 0.78, KIT_POS.z - 0.57, mat("#e11d2a", "#7a0a10"), false);
+box("kitHandle", 0.9, 0.15, 0.2, KIT_POS.x, 1.6, KIT_POS.z, mat("#999"), false);
+box("bandaid", 0.9, 0.05, 0.3, KIT_POS.x + 1.8, 0.03, KIT_POS.z - 0.3, mat("#e7b98a"), false);
+solid(KIT_POS.x - 1.1, KIT_POS.x + 1.1, KIT_POS.z - 0.55, KIT_POS.z + 0.55);
+
+// ventilador preto
+const fanX = ROOM.x1 + 7, fanZ = ROOM.z2 - 12;
+box("fanBase", 12, 2, 10, fanX, 1, fanZ, blackMat);
+const fanPole = BABYLON.MeshBuilder.CreateCylinder("fanPole", { diameter: 1.6, height: 18 }, scene); fanPole.position.set(fanX, 10, fanZ); fanPole.material = blackMat;
+const fanHead = BABYLON.MeshBuilder.CreateCylinder("fanHead", { diameter: 22, height: 3, tessellation: 24 }, scene);
+fanHead.rotation.x = Math.PI / 2; fanHead.position.set(fanX, 26, fanZ - 2); fanHead.material = blackMat;
+const fanBlades = new BABYLON.TransformNode("fanBlades", scene); fanBlades.position.set(fanX, 26, fanZ - 3.8);
+for (let a = 0; a < 3; a++) { const b = BABYLON.MeshBuilder.CreateBox("blade", { width: 3.5, height: 9, depth: 0.3 }, scene); b.parent = fanBlades; b.rotation.z = a * 2.094; b.position.set(Math.sin(a * 2.094) * -4, Math.cos(a * 2.094) * 4, 0); b.material = mat("#2a2a30"); }
+solid(fanX - 7, fanX + 7, fanZ - 6, fanZ + 6);
+
+// cama: lençol preto (faca prateada aparece muito mais), travesseiros listrados, cobertor marrom
+const bedBlack = mat("#1b1c21"); bedBlack.specularColor = new BABYLON.Color3(0.08, 0.08, 0.1);
+// estrutura do mesmo tamanho do colchão: não sobra beirada pra parecer que dá pra pisar, e a corda não atravessa
+const frame = box("frame", BED.w, 5, BED.l, 0, BED.top - 5.5, 0, mat("#141418"));
+const legMat = mat("#141418");
+const LEG_X = BED.w / 2 - 2.5, LEG_Z = BED.l / 2 - 2.5;
+for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) box("leg", 3, BED.top - 8, 3, x * LEG_X, (BED.top - 8) / 2, z * LEG_Z, legMat);
+let fallV = 0, jumpH = 0, jumpV = 0, fallSide = "x";
+for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) solid(x * LEG_X - 1.5, x * LEG_X + 1.5, z * LEG_Z - 1.5, z * LEG_Z + 1.5);   // pés da cama
+const mattress = box("mattress", BED.w, 3, BED.l, 0, BED.top - 1.5, 0, bedBlack, false);
+const pillowTex = new BABYLON.DynamicTexture("pillowTex", { width: 512, height: 256 }, scene);
+{ const g = pillowTex.getContext(); g.fillStyle = "#ece6d6"; g.fillRect(0, 0, 512, 256);
+  for (let i = -10; i < 30; i++) for (let k = 0; k < 8; k++) { g.strokeStyle = (i + k) % 3 ? "#5f7a8c" : "#b39f84"; g.lineWidth = 5;
+    const x0 = i * 26 + (k % 2) * 8, y0 = k * 32; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0 + 14, y0 + 22); g.stroke(); }
+  pillowTex.update(); }
+const pillowMat = new BABYLON.StandardMaterial("pillowMat", scene); pillowMat.diffuseTexture = pillowTex; pillowMat.specularColor = new BABYLON.Color3(0.05, 0.05, 0.05);
+[[-BED.w / 4, 0.15], [BED.w / 4 - 2, -0.2]].forEach(([x, r]) => {
+  const p = BABYLON.MeshBuilder.CreateSphere("pillow", { diameter: 1, segments: 16 }, scene);
+  p.scaling.set(BED.w / 2 - 4, 4.5, 13); p.rotation.y = r; p.position.set(x, BED.top + 1.8, BED.l / 2 - 7.5); p.material = pillowMat;
+  p.receiveShadows = true; shadows.addShadowCaster(p);
+});
+const brown = mat("#6b4126"); brown.specularColor = new BABYLON.Color3(0.05, 0.05, 0.05);
+for (let i = 0; i < 9; i++) {           // cobertor marrom amarrotado do lado dos travesseiros
+  const b = BABYLON.MeshBuilder.CreateSphere("blanket", { diameter: 1, segments: 8 }, scene);
+  b.scaling.set(8 + Math.random() * 6, 2.5 + Math.random() * 2.5, 6 + Math.random() * 5); b.rotation.y = Math.random() * 3;
+  b.position.set(-BED.w / 2 + 10 + Math.random() * 14, BED.top + 0.8, BED.l / 2 - 26 + Math.random() * 10); b.material = brown;
+  b.receiveShadows = true; shadows.addShadowCaster(b);
+}
+
+// fornalha no chão do quarto (boca virada pra cama)
+const furnace = BABYLON.MeshBuilder.CreateBox("furnace", { width: 8, height: 7, depth: 6 }, scene);
+furnace.position.set(FURNACE_POS.x, 3.5, FURNACE_POS.z); furnace.material = mat("#3a3a40");
+const mouthMat = mat("#ff5a1f", "#ff5a1f");
+const mouth = BABYLON.MeshBuilder.CreateBox("mouth", { width: 0.1, height: 2.6, depth: 3.6 }, scene);
+mouth.position.set(FURNACE_POS.x - 4.05, 2.4, FURNACE_POS.z); mouth.material = mouthMat;
+const chimney = BABYLON.MeshBuilder.CreateCylinder("chim", { diameter: 1.8, height: 9 }, scene);
+chimney.position.set(FURNACE_POS.x + 2, 11.5, FURNACE_POS.z + 1.5); chimney.material = furnace.material;
+const zone = BABYLON.MeshBuilder.CreateDisc("zone", { radius: 2.6, tessellation: 40 }, scene);
+zone.rotation.x = Math.PI / 2; zone.position.set(FURNACE_POS.x - 7, 0.03, FURNACE_POS.z);
+const zoneMat = mat("#ff8a3d", "#ff8a3d"); zoneMat.alpha = 0.3; zone.material = zoneMat;
+shadows.addShadowCaster(furnace);
+
+// corda feita de lençol, amarrada na lateral da cama
+const ropeMat = mat("#dfe7f5"); ropeMat.backFaceCulling = false;
+const rope = BABYLON.MeshBuilder.CreateBox("rope", { width: 0.25, height: BED.top + 0.6, depth: 1.6 }, scene);
+rope.position.set(BED.w / 2 + 0.6, (BED.top + 0.6) / 2, ROPE_Z); rope.material = ropeMat;
+for (let y = 3; y < BED.top; y += 3) {          // nós do lençol
+  const k = BABYLON.MeshBuilder.CreateSphere("knot", { diameter: 0.9, segments: 6 }, scene);
+  k.scaling.set(0.8, 0.6, 1.4); k.position.set(BED.w / 2 + 0.6, y, ROPE_Z); k.material = ropeMat;
+}
+const ropeTie = BABYLON.MeshBuilder.CreateBox("tie", { width: 2.5, height: 0.5, depth: 2 }, scene);
+ropeTie.position.set(BED.w / 2 - 0.8, BED.top + 0.1, ROPE_Z); ropeTie.material = ropeMat;
+
+// ---------- subida: corda → escada → elevador → jetpack → trampolim → teletransporte ----------
+const CLIMB = [
+  { name: "Corda de lençol", icon: "🧵", desc: "segura W pra subir" },
+  { name: "Escada",          icon: "🪜", desc: "sobe bem mais rápido que a corda" },
+  { name: "Elevador",        icon: "🛗", desc: "aperta E e ele sobe sozinho" },
+  { name: "Jetpack",         icon: "🚀", desc: "segura Espaço do lado da cama e voa pra cima" },
+  { name: "Trampolim",       icon: "🤸", desc: "pula nele e é arremessado até a cama, no ponto de saída" },
+  { name: "Teletransporte",  icon: "🌀", desc: "E e você aparece na hora na cama, no ponto de saída" },
+];
+const ropeParts = scene.meshes.filter(m => m.name === "rope" || m.name === "knot" || m.name === "tie");
+// escada
+const ladderMat = mat("#b07a3f");
+const ladderParts = [];
+for (const dz of [-0.9, 0.9]) { const r = box("ladRail", 0.25, BED.top + 0.6, 0.25, BED.w / 2 + 0.7, (BED.top + 0.6) / 2, ROPE_Z + dz, ladderMat); ladderParts.push(r); }
+for (let y = 1; y < BED.top; y += 1.2) ladderParts.push(box("ladRung", 0.2, 0.15, 1.8, BED.w / 2 + 0.7, y, ROPE_Z, ladderMat, false));
+// elevador: 4 trilhos e uma plataforma que sobe e desce
+const ELEV_X = BED.w / 2 + 2.2, elevMat = mat("#9aa3ad"), elevParts = [];
+for (const [dx, dz] of [[-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]]) elevParts.push(box("elevRail", 0.25, BED.top + 1, 0.25, ELEV_X + dx, (BED.top + 1) / 2, ROPE_Z + dz, elevMat, false));
+const elevPlat = box("elevPlat", 3.2, 0.3, 3.2, ELEV_X, 0.15, ROPE_Z, mat("#f2c84b"));
+const elevBtn = box("elevBtn", 0.1, 0.4, 0.4, ELEV_X - 1.7, 1.2, ROPE_Z + 1.2, mat("#ef4444", "#ef4444"), false);
+elevParts.push(elevPlat, elevBtn);
+const elev = { y: 0, target: 0, ride: false };
+// trampolim
+const TRAMP_POS = new BABYLON.Vector3(BED.w / 2 + 7.5, 0, ROPE_Z + 9);
+const trampParts = [];
+{ const ring = BABYLON.MeshBuilder.CreateTorus("trampRing", { diameter: 4.4, thickness: 0.35, tessellation: 32 }, scene);
+  ring.position.set(TRAMP_POS.x, 0.9, TRAMP_POS.z); ring.material = mat("#2563eb"); trampParts.push(ring);
+  const matt = BABYLON.MeshBuilder.CreateCylinder("trampMat", { diameter: 4, height: 0.08, tessellation: 32 }, scene);
+  matt.position.set(TRAMP_POS.x, 0.85, TRAMP_POS.z); matt.material = mat("#111"); trampParts.push(matt);
+  for (let a = 0; a < 4; a++) { const lg = box("trampLeg", 0.2, 0.9, 0.2, TRAMP_POS.x + Math.cos(a * 1.57 + 0.78) * 2, 0.45, TRAMP_POS.z + Math.sin(a * 1.57 + 0.78) * 2, mat("#666"), false); trampParts.push(lg); } }
+// teletransporte: plataforma do lado da fornalha
+const TELE_POS = new BABYLON.Vector3(FURNACE_POS.x - 7, 0, FURNACE_POS.z + 10);
+const teleMat = mat("#a855f7", "#7c3aed");
+const telePad = BABYLON.MeshBuilder.CreateCylinder("telePad", { diameter: 3.6, height: 0.25, tessellation: 32 }, scene);
+telePad.position.set(TELE_POS.x, 0.12, TELE_POS.z); telePad.material = teleMat;
+const teleRing = BABYLON.MeshBuilder.CreateTorus("teleRing", { diameter: 3.4, thickness: 0.15, tessellation: 32 }, scene);
+teleRing.position.set(TELE_POS.x, 1, TELE_POS.z); teleRing.material = teleMat;
+const teleParts = [telePad, teleRing];
+// chamas da jetpack (aparecem embaixo da visão enquanto voa)
+const jetFlames = [];
+function makeFlames() { for (const dx of [-0.25, 0.25]) { const f = BABYLON.MeshBuilder.CreateCylinder("flame", { diameterTop: 0.02, diameterBottom: 0.12, height: 0.35, tessellation: 8 }, scene);
+  f.material = mat("#ff9a2f", "#ff6a00"); f.parent = camera; f.position.set(dx, -0.55, 0.55); f.rotation.x = Math.PI; f.isVisible = false; jetFlames.push(f); } }
+// física: corda, escada e trilhos do elevador são sólidos (não dá pra atravessar)
+solid(BED.w / 2 + 0.45, BED.w / 2 + 0.75, ROPE_Z - 0.8, ROPE_Z + 0.8, () => S.lv.climb === 0);
+solid(BED.w / 2 + 0.55, BED.w / 2 + 0.85, ROPE_Z - 1.05, ROPE_Z + 1.05, () => S.lv.climb === 1);
+for (const [dx, dz] of [[-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]]) solid(ELEV_X + dx - 0.15, ELEV_X + dx + 0.15, ROPE_Z + dz - 0.15, ROPE_Z + dz + 0.15, () => S.lv.climb >= 2);
+function applyClimbVisuals() {
+  const l = S.lv.climb;
+  ropeParts.forEach(m => m.setEnabled(l === 0));
+  ladderParts.forEach(m => m.setEnabled(l === 1));
+  elevParts.forEach(m => m.setEnabled(l >= 2));
+  trampParts.forEach(m => m.setEnabled(l >= 4));
+  teleParts.forEach(m => m.setEnabled(l >= 5));
+}
+
+// jogador (bonequinho)
+const player = BABYLON.MeshBuilder.CreateCapsule("player", { height: 1.1, radius: 0.3 }, scene);
+player.material = mat("#38bdf8");
+player.position.set(BED.w / 2 - 4, BED.top + 0.55, ROPE_Z + 3);
+const cap = BABYLON.MeshBuilder.CreateCylinder("cap", { diameter: 0.5, height: 0.15 }, scene);
+cap.parent = player; cap.position.y = 0.5; cap.material = mat("#f43f5e");
+const bag = BABYLON.MeshBuilder.CreateBox("bag", { width: 0.4, height: 0.45, depth: 0.25 }, scene);
+bag.parent = player; bag.position.set(0, 0.05, -0.3); bag.material = mat("#a16207");
+shadows.addShadowCaster(player);
+const radiusRing = BABYLON.MeshBuilder.CreateTorus("ring", { diameter: 2, thickness: 0.04, tessellation: 48 }, scene);
+radiusRing.material = mat("#facc15", "#facc15");
+
+// Giobozo (baseado nas fotos): cabelo bagunçado, barba, headset rosa, camisa vermelha de futebol americano
+// "AMÉRICA Grandes Corredores" 63 (brincadeira, sem escudo nem patrocinador), bermuda azul-marinho
+const gio = new BABYLON.TransformNode("gio", scene);
+const skin = mat("#e2b393"), red = mat("#c8191f"), navy = mat("#1a2238"), dark = mat("#17171a");
+const hairMat = mat("#2a1c14"), beardMat = mat("#2f2018"), pink = mat("#ff4f9a"), shirtWhite = mat("#f5f5f2");
+const part = (mesh, x, y, z, m) => { mesh.parent = gio; mesh.position.set(x, y, z); mesh.material = m; shadows.addShadowCaster(mesh); return mesh; };
+// camisa: textura com frente e costas
+const shirtTex = new BABYLON.DynamicTexture("shirtTex", { width: 1024, height: 512 }, scene);
+{
+  const g = shirtTex.getContext();
+  g.fillStyle = "#c8191f"; g.fillRect(0, 0, 1024, 512);
+  const num = (x, y, size) => {
+    g.font = `900 ${size}px "Arial Black", Impact, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
+    g.lineJoin = "round"; g.lineWidth = size * 0.1; g.strokeStyle = "#ffffff"; g.strokeText("63", x, y);
+    g.fillStyle = "#ffffff"; g.fillText("63", x, y);
+    g.lineWidth = size * 0.025; g.strokeStyle = "#c8191f"; g.strokeText("63", x, y);
+  };
+  // frente (metade esquerda da textura)
+  g.fillStyle = "#ffffff"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = '900 34px "Arial Black", sans-serif'; g.fillText("AMÉRICA", 256, 190);
+  g.font = 'italic 900 50px "Trebuchet MS", "Arial Black", sans-serif'; g.fillText("Grandes Corredores", 256, 236);
+  num(256, 375, 190);
+  // costas (metade direita)
+  g.fillStyle = "#ffffff"; g.font = '900 52px "Arial Black", sans-serif'; g.fillText("GIOBOZO", 768, 110);
+  num(768, 300, 270);
+  shirtTex.update();
+}
+const shirtMat = new BABYLON.StandardMaterial("shirtMat", scene); shirtMat.diffuseTexture = shirtTex; shirtMat.specularColor = new BABYLON.Color3(0.15, 0.15, 0.15);
+// faceUV: 0 = frente (+z, pra onde ele olha), 1 = costas, resto vermelho liso
+const RED_UV = new BABYLON.Vector4(0.49, 0.9, 0.51, 0.95);
+const torso = BABYLON.MeshBuilder.CreateBox("torso", { width: 5.4, height: 5.6, depth: 3.8, faceUV: [
+  new BABYLON.Vector4(0.5, 1, 0, 0), new BABYLON.Vector4(1, 1, 0.5, 0), RED_UV, RED_UV, RED_UV, RED_UV] }, scene);
+part(torso, 0, 6.8, 0, shirtMat);
+// gola V branca + camiseta preta por baixo
+part(BABYLON.MeshBuilder.CreateBox("under", { width: 1.8, height: 0.9, depth: 0.2 }, scene), 0, 9.05, 1.82, dark);
+for (const s of [-1, 1]) part(BABYLON.MeshBuilder.CreateBox("collar", { width: 0.45, height: 1.9, depth: 0.25 }, scene), s * 0.55, 8.85, 1.92, shirtWhite).rotation.z = s * -0.55;
+part(BABYLON.MeshBuilder.CreateCylinder("neck", { diameter: 1.9, height: 0.8 }, scene), 0, 9.8, 0.1, dark);
+// ombros e braços: manga vermelha, manga preta por baixo, antebraço, mão
+for (const s of [-1, 1]) {
+  part(BABYLON.MeshBuilder.CreateSphere("shoulder", { diameter: 2.6, segments: 10 }, scene), s * 2.8, 8.6, 0, red);
+  part(BABYLON.MeshBuilder.CreateCylinder("sleeve", { diameter: 2.2, height: 2 }, scene), s * 3.3, 7.6, 0, red).rotation.z = s * 0.25;
+  part(BABYLON.MeshBuilder.CreateCylinder("sleeveB", { diameter: 1.7, height: 1.4 }, scene), s * 3.65, 6.2, 0, dark).rotation.z = s * 0.2;
+  part(BABYLON.MeshBuilder.CreateCylinder("arm", { diameter: 1.35, height: 2.8 }, scene), s * 3.95, 4.3, 0.2, skin).rotation.z = s * 0.12;
+  part(BABYLON.MeshBuilder.CreateSphere("hand", { diameter: 1.4, segments: 8 }, scene), s * 4.1, 2.7, 0.3, skin);
+}
+// bermuda, pernas, tênis
+part(BABYLON.MeshBuilder.CreateBox("hips", { width: 5, height: 1.4, depth: 3.4 }, scene), 0, 3.8, 0, navy);
+for (const s of [-1, 1]) {
+  part(BABYLON.MeshBuilder.CreateCylinder("short", { diameter: 2.3, height: 1.9 }, scene), s * 1.2, 2.6, 0, navy);
+  part(BABYLON.MeshBuilder.CreateCylinder("calf", { diameter: 1.4, height: 1.6 }, scene), s * 1.2, 1, 0, skin);
+  part(BABYLON.MeshBuilder.CreateBox("shoe", { width: 1.5, height: 0.6, depth: 2.4 }, scene), s * 1.2, 0.3, 0.3, dark);
+}
+// cabeça, barba cheia, cabelo bagunçado
+const head = part(BABYLON.MeshBuilder.CreateSphere("head", { diameter: 3.1, segments: 16 }, scene), 0, 11.6, 0.1, skin);
+head.scaling.set(1, 1.08, 0.98);
+part(BABYLON.MeshBuilder.CreateSphere("beard", { diameter: 3.25, segments: 14 }, scene), 0, 10.55, 0.15, beardMat).scaling.set(1.02, 0.55, 1.02);
+part(BABYLON.MeshBuilder.CreateBox("lips", { width: 0.9, height: 0.28, depth: 0.2 }, scene), 0, 10.75, 1.66, mat("#b9756a"));
+part(BABYLON.MeshBuilder.CreateSphere("nose", { diameter: 0.6, segments: 8 }, scene), 0, 11.55, 1.6, skin).scaling.set(1, 1.1, 0.8);
+for (const s of [-1, 1]) {
+  part(BABYLON.MeshBuilder.CreateBox("eye", { width: 0.5, height: 0.16, depth: 0.1 }, scene), s * 0.58, 11.9, 1.5, dark);        // olho meio fechado
+  part(BABYLON.MeshBuilder.CreateBox("brow", { width: 0.65, height: 0.14, depth: 0.1 }, scene), s * 0.6, 12.2, 1.47, hairMat).rotation.z = s * -0.1;
+}
+part(BABYLON.MeshBuilder.CreateSphere("hairCap", { diameter: 3.25, segments: 14, slice: 0.5 }, scene), 0, 12.25, -0.1, hairMat);
+for (let i = 0; i < 10; i++) {
+  const a = i * 0.63, r = 0.4 + (i % 3) * 0.45;
+  part(BABYLON.MeshBuilder.CreateSphere("curl", { diameter: 0.9 + (i % 2) * 0.4, segments: 6 }, scene), Math.cos(a) * r, 13.35 + (i % 2) * 0.2, Math.sin(a) * r * 0.8 + 0.2, hairMat);
+}
+part(BABYLON.MeshBuilder.CreateSphere("fringe", { diameter: 1.2, segments: 6 }, scene), 0.3, 12.9, 1.15, hairMat).scaling.set(1.3, 0.6, 0.7);
+// headset rosa
+const arc = []; for (let k = 0; k <= 20; k++) { const t = Math.PI * k / 20; arc.push(new BABYLON.Vector3(Math.cos(t) * 1.78, 11.8 + Math.sin(t) * 1.9, -0.1)); }
+part(BABYLON.MeshBuilder.CreateTube("headband", { path: arc, radius: 0.2, tessellation: 8 }, scene), 0, 0, 0, pink);
+for (const s of [-1, 1]) part(BABYLON.MeshBuilder.CreateCylinder("earcup", { diameter: 1.5, height: 0.7 }, scene), s * 1.75, 11.6, 0, pink).rotation.z = Math.PI / 2;
+gio.position.copyFrom(DOOR_POS); gio.scaling.setAll(GIO_SCALE);
+
+// sombra do Giobozo chegando: mancha escura comprida à frente dele, e o quarto escurece quando ele está perto
+const gioShadowMat = mat("#000000"); gioShadowMat.alpha = 0.5; gioShadowMat.disableLighting = true;
+const gioShadow = BABYLON.MeshBuilder.CreateDisc("gioShadow", { radius: 1, tessellation: 48 }, scene);
+gioShadow.rotation.x = Math.PI / 2; gioShadow.material = gioShadowMat;
+const BASE_HEMI = 0.75, BASE_SUN = 0.6;
+function updateGioShadow() {
+  const dir = BEDSIDE_POS.subtract(DOOR_POS); dir.y = 0; dir.normalize();
+  const len = 30 + gioWalk * 40;
+  gioShadow.position.set(gio.position.x + dir.x * len * 0.7, 0.12, gio.position.z + dir.z * len * 0.7);
+  gioShadow.rotation.y = Math.atan2(dir.x, dir.z);
+  gioShadow.scaling.set(32, len, 1);   // depois do rotation.x, o eixo y do disco vira o comprimento no chão
+  const dark = 1 - 0.4 * gioWalk;
+  hemi.intensity = BASE_HEMI * dark; sun.intensity = BASE_SUN * dark;
+}
+
+// faca (modelo base). A montanha usa "thin instances": milhares de facas num desenho só.
+// faca de cozinha: lâmina com ponta, guarda de metal, cabo redondo com rebites
+const steel = mat("#dfe5ec", "#4a525c"); steel.specularColor = new BABYLON.Color3(1, 1, 1); steel.specularPower = 64;
+const guardMat = mat("#7b8591", "#2a2f36");
+const handleMat = mat("#e11d48", "#4a0716");
+const rivetMat = mat("#f5d37a", "#6b5210");
+function buildKnife(name, bladeM, handleM, rivetM) {
+  const blade = BABYLON.MeshBuilder.CreateBox("blade", { width: 0.13, height: 0.022, depth: 0.52 }, scene);
+  blade.position.set(0.008, 0, 0.17); blade.material = bladeM;
+  const tip = BABYLON.MeshBuilder.CreateCylinder("tip", { diameter: 0.26, height: 0.022, tessellation: 3 }, scene);
+  tip.rotation.y = Math.PI / 2; tip.scaling.set(1, 1, 0.5); tip.position.set(0.03, 0, 0.47); tip.material = bladeM;
+  const spine = BABYLON.MeshBuilder.CreateBox("spine", { width: 0.018, height: 0.03, depth: 0.5 }, scene);
+  spine.position.set(-0.058, 0, 0.17); spine.material = guardMat;
+  const guard = BABYLON.MeshBuilder.CreateBox("guard", { width: 0.16, height: 0.06, depth: 0.04 }, scene);
+  guard.position.z = -0.1; guard.material = guardMat;
+  const handle = BABYLON.MeshBuilder.CreateCylinder("handle", { diameterTop: 0.07, diameterBottom: 0.085, height: 0.32, tessellation: 6 }, scene);
+  handle.rotation.x = Math.PI / 2; handle.scaling.set(1.15, 1, 0.75); handle.position.z = -0.27; handle.material = handleM;
+  const rivets = [-0.2, -0.29, -0.37].map(z => { const r = BABYLON.MeshBuilder.CreateBox("rv", { size: 0.028 }, scene); r.position.set(0, 0.03, z); r.material = rivetM; return r; });
+  const m = BABYLON.Mesh.MergeMeshes([blade, tip, spine, guard, handle, ...rivets], true, true, undefined, false, true);
+  m.name = name; m.alwaysSelectAsActiveMesh = true;
+  return m;
+}
+// tipos de faca: valor (x), chance, visual. A dourada brilha um pouco no meio da pilha.
+const goldMat = mat("#f5c542", "#5a4106"); goldMat.specularColor = new BABYLON.Color3(1, 0.9, 0.5); goldMat.specularPower = 48;
+const KTYPES = [
+  { name: "comum",   mult: 1, chance: 0,      mesh: buildKnife("knife",  steel,   handleMat, rivetMat) },
+  { name: "azul",    mult: 2, chance: 0.04,   mesh: buildKnife("knifeB", steel,   mat("#2563eb", "#0b1e4a"), rivetMat) },
+  { name: "roxa",    mult: 3, chance: 0.01,   mesh: buildKnife("knifeP", steel,   mat("#9333ea", "#2e0a4d"), rivetMat) },
+  { name: "dourada", mult: 5, chance: 0.002,  mesh: buildKnife("knifeG", goldMat, mat("#111114", "#000000"), goldMat) },
+];
+goldMat.emissiveColor = new BABYLON.Color3(0.45, 0.32, 0.05);
+const knifeBase = KTYPES[0].mesh;
+const flyBase = knifeBase.clone("fly"); flyBase.isVisible = false;   // facas voando até você
+const flyBases = KTYPES.map((t, i) => { if (i === 0) return flyBase; const f = t.mesh.clone("fly" + i); f.isVisible = false; return f; });
+// tipo de cada faca: sorteado pela posição dela na cama (sempre o mesmo pra mesma posição)
+function rollType(c, k, f = 1) {
+  let h = (c * 73856093) ^ (k * 19349663) ^ 0x5bd1e995; h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = Math.imul(h ^ (h >>> 12), 0x297a2d39); h ^= h >>> 15;
+  const u = (h >>> 0) / 4294967296;
+  const c3 = KTYPES[3].chance * f, c2 = KTYPES[2].chance * f, c1 = KTYPES[1].chance * f;
+  if (u < c3) return 3;
+  if (u < c3 + c2) return 2;
+  if (u < c3 + c2 + c1) return 1;
+  return 0;
+}
+
+// câmera
+// primeira pessoa, na altura de uma formiga: a cama vira um continente
+const EYE = 0.65;    // olho a 1,2 do colchão: bichinho pequeno numa cama gigante
+const camera = new BABYLON.UniversalCamera("cam", player.position.add(new BABYLON.Vector3(0, EYE, 0)), scene);
+camera.setTarget(new BABYLON.Vector3(0, BED.top + 6, 6));
+camera.fov = 1.15; camera.minZ = 0.03;
+camera.angularSensibility = 2500;
+camera.inputs.removeByType("FreeCameraKeyboardMoveInput");
+camera.inputs.removeByType("FreeCameraTouchInput");
+camera.inputs.removeByType("FreeCameraMouseInput");
+camera.attachControl(canvas, true);
+// mexeu o mouse, a câmera vira (travado ou não). Clique pega faca.
+const OPT = Object.assign({ sens: 1, vol: 0.8 }, (() => { try { return JSON.parse(localStorage.getItem("facas-opcoes")) || {}; } catch { return {}; } })());
+const SENS = () => 0.0025 * OPT.sens;
+window.addEventListener("mousemove", e => {
+  const locked = document.pointerLockElement === canvas;
+  if (!locked && e.target !== canvas) return;            // em cima da loja não vira
+  if (menu) return;
+  camera.rotation.y += e.movementX * SENS();
+  camera.rotation.x = BABYLON.Scalar.Clamp(camera.rotation.x + e.movementY * SENS(), -1.3, 1.3);
+});
+let mouseHeld = false;
+canvas.addEventListener("mousedown", () => { if (menu) return; mouseHeld = true; grabCd = Math.max(grabCd, GRAB_CD); });
+window.addEventListener("mouseup", () => { mouseHeld = false; });
+function lockMouse() { if (document.pointerLockElement !== canvas) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch {} } }
+canvas.addEventListener("click", () => {
+  if (menu) return;
+  if (document.pointerLockElement !== canvas) { lockMouse(); return; }   // clique só volta o mouse, não pega faca
+  handGrab();
+});
+// o próprio corpo não aparece pra câmera
+for (const m of [player, cap, bag]) m.isVisible = false;
+
+// ---------- mão em primeira pessoa ----------
+const skinMat = mat("#e0a878"), sleeveMat = mat("#2563eb");
+const hand = new BABYLON.TransformNode("hand", scene); hand.parent = camera;
+const HAND_REST = new BABYLON.Vector3(0.34, -0.3, 0.75);
+hand.position.copyFrom(HAND_REST); hand.rotation.set(0.3, -0.35, 0);
+const handParts = [];
+const hp = (m, x, y, z, mt) => { m.parent = hand; m.position.set(x, y, z); m.material = mt; m.renderingGroupId = 1; handParts.push(m); return m; };
+hp(BABYLON.MeshBuilder.CreateBox("palm", { width: 0.13, height: 0.045, depth: 0.14 }, scene), 0, 0, 0, skinMat);
+for (let i = 0; i < 4; i++) hp(BABYLON.MeshBuilder.CreateBox("fing", { width: 0.026, height: 0.03, depth: 0.09 }, scene), -0.048 + i * 0.032, 0.005, 0.11, skinMat).rotation.x = 0.5;
+hp(BABYLON.MeshBuilder.CreateBox("thumb", { width: 0.03, height: 0.03, depth: 0.07 }, scene), -0.08, 0, 0.03, skinMat).rotation.y = 0.7;
+hp(BABYLON.MeshBuilder.CreateCylinder("sleeve", { diameter: 0.1, height: 0.5 }, scene), 0, -0.01, -0.3, sleeveMat).rotation.x = Math.PI / 2;
+const heldKnife = flyBase.createInstance("held"); heldKnife.parent = hand; heldKnife.isVisible = true;
+heldKnife.position.set(0, 0.04, 0.12); heldKnife.rotation.set(0, 0.2, 0.15); heldKnife.scaling.setAll(0.45);
+heldKnife.renderingGroupId = 1;
+scene.setRenderingAutoClearDepthStencil(1, true);   // a mão é desenhada por cima de tudo
+let handAnim = 0, handTarget = new BABYLON.Vector3(), handBob = 0;
+function reachTo(worldPos) {
+  BABYLON.Vector3.TransformCoordinatesToRef(worldPos, camera.getViewMatrix(), handTarget);
+  const len = handTarget.length(); if (len > 1.3) handTarget.scaleInPlace(1.3 / len);   // estica até onde dá
+  handAnim = 0.001;
+}
+function updateHand(dt) {
+  heldKnife.isVisible = handAnim >= 0.5 && handAnim < 1.2;   // só na mão enquanto pega; depois vai pra mochila
+  handBob += dt * (keys.w || keys.a || keys.s || keys.d ? 9 : 2);
+  const bob = new BABYLON.Vector3(Math.sin(handBob) * 0.012, Math.abs(Math.cos(handBob)) * 0.015, 0);
+  if (handAnim > 0) {
+    handAnim += dt / 0.3;
+    if (handAnim < 1) {                                   // estica até a faca e volta
+      const t = handAnim < 0.5 ? handAnim * 2 : (1 - handAnim) * 2;
+      BABYLON.Vector3.LerpToRef(HAND_REST, handTarget, Math.max(0, t), hand.position);
+    } else {                                              // desce pra guardar na mochila
+      const t = Math.sin(Math.min(1, (handAnim - 1) / 0.45) * Math.PI);
+      hand.position.set(HAND_REST.x + t * 0.1, HAND_REST.y - t * 0.45, HAND_REST.z - t * 0.25);
+    }
+    if (handAnim >= 1.45) handAnim = 0;
+  } else hand.position.copyFrom(HAND_REST.add(bob));
+}
+
+// som metálico "shing" ao pegar faca, e "fsss" na fornalha
+function shing(pitch = 1) {
+  try {
+    audio = audio || new AudioContext();
+    const t = audio.currentTime;
+    for (const f of [2400, 3600, 5200]) {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.type = "triangle"; o.frequency.setValueAtTime(f * pitch, t);
+      g.gain.setValueAtTime(0.06, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+      o.connect(g).connect(outNode()); o.start(t); o.stop(t + 0.35);
+    }
+  } catch {}
+}
+function sizzle() {
+  try {
+    audio = audio || new AudioContext();
+    const t = audio.currentTime, len = audio.sampleRate * 0.6, buf = audio.createBuffer(1, len, audio.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const n = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+    f.type = "highpass"; f.frequency.value = 1500; g.gain.value = 0.15;
+    n.buffer = buf; n.connect(f).connect(g).connect(outNode()); n.start(t);
+  } catch {}
+}
+let hintT = 0;
+function pop(text) {
+  const el = document.getElementById("pop"); el.textContent = text;
+  el.classList.remove("show"); void el.offsetWidth; el.classList.add("show");
+}
+const nearFurnace = () => pmode === "floor" && Math.hypot(player.position.x - zone.position.x, player.position.z - zone.position.z) < 3.2;
+// despejo: E começa a jogar as facas da mochila na fornalha, uma por uma (E de novo pausa)
+let dumping = false, dumpAcc = 0, sizzleT = 0;
+const toFurnace = [];
+// mochila que aparece no chão, na sua frente, enquanto despeja
+const dropBag = new BABYLON.TransformNode("dropBag", scene);
+{
+  const bagMat = mat("#a16207"), strapMat = mat("#5c3a0a"), inside = mat("#2a1a05");
+  const add = (m, x, y, z, mt) => { m.parent = dropBag; m.position.set(x, y, z); m.material = mt; shadows.addShadowCaster(m); return m; };
+  add(BABYLON.MeshBuilder.CreateBox("bagBody", { width: 0.7, height: 0.8, depth: 0.45 }, scene), 0, 0.4, 0, bagMat);
+  add(BABYLON.MeshBuilder.CreateBox("bagHole", { width: 0.55, height: 0.02, depth: 0.32 }, scene), 0, 0.81, 0, inside);
+  add(BABYLON.MeshBuilder.CreateBox("bagFlap", { width: 0.7, height: 0.06, depth: 0.4 }, scene), 0, 0.85, -0.38, bagMat).rotation.x = -1.1;   // tampa aberta
+  add(BABYLON.MeshBuilder.CreateBox("bagPocket", { width: 0.45, height: 0.3, depth: 0.1 }, scene), 0, 0.3, 0.27, strapMat);
+  for (const x of [-0.22, 0.22]) add(BABYLON.MeshBuilder.CreateBox("bagStrap", { width: 0.08, height: 0.7, depth: 0.05 }, scene), x, 0.42, -0.25, strapMat);
+  dropBag.setEnabled(false); dropBag.scaling.setAll(0.65);
+}
+const bagTop = new BABYLON.Vector3();
+const MOUTH_POS = new BABYLON.Vector3(FURNACE_POS.x - 4.3, 2.4, FURNACE_POS.z);
+function depositFurnace() {
+  if (dumping) { dumping = false; return; }
+  if (S.carrying <= 0) { if (hintT <= 0) { toast("🎒 Mochila vazia — vai catar faca na cama", ""); hintT = 1.5; } return; }
+  dumping = true; dumpAcc = 1;   // a primeira sai na hora
+}
+function updateDump(dt) {
+  sizzleT -= dt;
+  if (dumping && (!nearFurnace() || S.carrying <= 0)) {
+    if (S.carrying <= 0) toast("🔥 Mochila vazia — tudo na fornalha", "good");
+    dumping = false;
+  }
+  dropBag.setEnabled(dumping);
+  if (dumping) {
+    // mochila no chão, entre você e a boca da fornalha
+    const dx = MOUTH_POS.x - player.position.x, dz = MOUTH_POS.z - player.position.z, d = Math.hypot(dx, dz) || 1;
+    dropBag.position.set(player.position.x + dx / d * 1.6, 0, player.position.z + dz / d * 1.6);
+    dropBag.rotation.y = Math.atan2(dx, dz);
+    bagTop.set(dropBag.position.x, 0.55, dropBag.position.z);
+    dumpAcc += stat("dump") * dt;
+    while (dumpAcc >= 1 && S.carrying > 0) {
+      dumpAcc -= 1;
+      const n = Math.min(1, S.carrying), t = S.bagT.pop() ?? 0, v = KTYPES[t].mult * n;
+      S.carrying -= n; S.queue += n; S.queueT.push(t);    // fila da fornalha, na ordem em que entrou
+      if (toFurnace.length < 40) {
+        const f = flyBase.createInstance("tf"); f.isVisible = true; f.scaling.setAll(1.6);
+        f.position.copyFrom(bagTop);
+        f.rotation.set(Math.random() * 6, Math.random() * 6, 0); f.t = 0; f.from = f.position.clone();
+        toFurnace.push(f);
+      }
+      reachTo(bagTop);
+    }
+  }
+  for (let i = toFurnace.length - 1; i >= 0; i--) {
+    const f = toFurnace[i]; f.t += dt * 2.2;
+    const t = Math.min(1, f.t);
+    BABYLON.Vector3.LerpToRef(f.from, MOUTH_POS, t, f.position);
+    f.position.y += Math.sin(t * Math.PI) * 2.5;          // arco no ar
+    f.rotation.x += dt * 12;
+    if (t >= 1) { f.dispose(); toFurnace.splice(i, 1); if (sizzleT <= 0) { sizzle(); sizzleT = 0.25; } }
+  }
+}
+const nearPC = () => pmode === "floor" && player.position.x > DX - 26 && player.position.x < DX - 12 && Math.abs(player.position.z - DZ) < 33;
+// zoom no monitor grande antes de abrir a loja
+const MON_SCREEN = new BABYLON.Vector3(DX + 3.3, DTOP + 7 + 30 * 0.29, DZ + 12);
+let zoomT = -1, zoomFrom = null, zoomRot = null;
+function zoomToMonitor() {
+  zoomT = 0; zoomFrom = camera.position.clone(); zoomRot = camera.rotation.clone();
+  menu = "zoom"; releaseKeys(); mouseHeld = false; dumping = false;
+}
+scene.onBeforeRenderObservable.add(() => {
+  if (zoomT < 0) return;
+  zoomT += engine.getDeltaTime() / 1000;
+  const t = Math.min(1, zoomT / 0.6), e = t * t * (3 - 2 * t);
+  const end = MON_SCREEN.add(new BABYLON.Vector3(-17, 0, 0));
+  BABYLON.Vector3.LerpToRef(zoomFrom, end, e, camera.position);
+  const look = BABYLON.Vector3.Lerp(zoomFrom.add(camera.getDirection(BABYLON.Axis.Z)), MON_SCREEN, e);
+  camera.setTarget(look);
+  if (t >= 1) { zoomT = -1; menu = null; openMenu("shop"); }
+});
+// ---------- vida da mão (cortes) ----------
+const handMax = () => stat("handHp");
+const CUT = 1;                   // cada uso da mão (pegada) tira 1 de vida, pegue 1 ou várias facas. Vida da mão: stat("handHp") (10 no início). Cura: ~8s no kit
+         // cada faca pega = um cortezinho (50 facas zeram a mão)
+const nearKit = () => pmode === "floor" && Math.hypot(player.position.x - KIT_POS.x, player.position.z - (KIT_POS.z - 1.6)) < 3;
+let healing = false;
+const hasGlove = () => S.lv.glove > 0;
+function updateHandLook() {
+  if (hasGlove()) { skinMat.diffuseColor = BABYLON.Color3.FromHexString("#3b4a5c"); return; }
+  const hurt = 1 - S.handHp / handMax();
+  skinMat.diffuseColor = BABYLON.Color3.Lerp(BABYLON.Color3.FromHexString("#e0a878"), BABYLON.Color3.FromHexString("#b8363a"), hurt * 0.75);
+}
+function cutHand(n) {
+  if (hasGlove() || n <= 0) return;
+  S.handHp = Math.max(0, S.handHp - CUT * n);
+  updateHandLook();
+  const f = $("cutFlash"); f.classList.remove("show"); void f.offsetWidth; f.classList.add("show");
+  if (S.handHp <= 0) toast("🩸 Mão toda cortada! Desce e vai no kit do criado-mudo 🩹", "bad");
+}
+function updateHeal(dt) {
+  if (!healing) return;
+  if (!nearKit() || S.handHp >= handMax()) {
+    if (S.handHp >= handMax()) toast("🩹 Mão curada!", "good");
+    healing = false; return;
+  }
+  S.handHp = Math.min(handMax(), S.handHp + stat("heal") * dt);
+  updateHandLook();
+}
+
+function handGrab() {
+  if (S.over || menu) return;
+  if (S.lv.climb >= 2 && (nearRopeTop() || nearRopeBottom())) { callElevator(nearRopeBottom()); grabCd = 9; return; }
+  if (nearTele()) { teleport(); grabCd = 9; return; }
+  if (nearKit() && !hasGlove()) { if (S.handHp < handMax()) healing = !healing; else if (hintT <= 0) { toast("✋ A mão tá inteira", ""); hintT = 1.5; } grabCd = 9; return; }
+  if (nearPC()) { zoomToMonitor(); return; }
+  if (nearFurnace()) { depositFurnace(); grabCd = 9; return; }   // E na fornalha entrega (segurar não repete)
+  if (S.carrying >= stat("capacity")) { if (hintT <= 0) { toast("🎒 Mochila cheia! Leva pra fornalha 🔥", "bad"); hintT = 1.5; } return; }
+  if (!hasGlove() && S.handHp <= 0) { if (hintT <= 0) { toast("🩸 Mão sem vida! Vai no kit do criado-mudo se curar 🩹", "bad"); hintT = 1.5; } return; }
+  const got = grabKnives(stat("grab"), stat("reach"), true);
+  cutHand(got > 0 ? 1 : 0);                      // o corte é por uso da mão, não por faca
+  if (got > 0) { reachTo(lastGrab); shing(0.9 + Math.random() * 0.2); setTimeout(() => pop(`+${fmt(got)} 🔪`), 120); }
+  else if (hintT <= 0 && pmode === "bed") { toast("Nenhuma faca no alcance — mira numa faca e chega mais perto", ""); hintT = 1.5; }
+}
+
+// ---------- indicador da fornalha (painel flutuante + fumaça) ----------
+const ftag = document.createElement("div"); ftag.id = "furnaceTag";
+ftag.innerHTML = `<div class="ft-n"></div><div class="ft-bar"><i></i></div>`;
+document.body.appendChild(ftag);
+const ftN = ftag.querySelector(".ft-n"), ftFill = ftag.querySelector(".ft-bar i");
+const FTAG_POS = new BABYLON.Vector3(FURNACE_POS.x, 16, FURNACE_POS.z);
+function projectTo(pos) {
+  const p = BABYLON.Vector3.Project(pos, BABYLON.Matrix.Identity(), scene.getTransformMatrix(), camera.viewport.toGlobal(engine.getRenderWidth(), engine.getRenderHeight()));
+  const r = canvas.getBoundingClientRect(), k = r.width / engine.getRenderWidth();
+  return { x: r.left + p.x * k, y: r.top + p.y * k, behind: p.z < 0 || p.z > 1 };
+}
+const puffs = [];
+const puffMat = (() => { const m = mat("#9a9aa3"); m.alpha = 0.5; return m; })();
+let puffT = 0;
+function updateFurnaceTag(dt) {
+  const q = Math.ceil(S.queue), p = projectTo(FTAG_POS);
+  ftag.style.display = p.behind ? "none" : "block";
+  ftag.style.left = p.x + "px"; ftag.style.top = p.y + "px";
+  ftag.classList.toggle("on", q > 0);
+  ftN.textContent = q > 0 ? `🔥 ${fmt(q)} faca${q > 1 ? "s" : ""} derretendo` : "Fornalha vazia";
+  ftFill.style.width = (q > 0 ? Math.min(1, S.meltAcc) * 100 : 0) + "%";
+  // fumaça na chaminé enquanto queima
+  if (q > 0 && (puffT -= dt) <= 0 && puffs.length < 14) {
+    puffT = 0.35;
+    const s = BABYLON.MeshBuilder.CreateSphere("puff", { diameter: 1.4, segments: 6 }, scene);
+    s.material = puffMat; s.position.set(chimney.position.x, chimney.position.y + 4.5, chimney.position.z); s.life = 0;
+    puffs.push(s);
+  }
+  for (let i = puffs.length - 1; i >= 0; i--) {
+    const s = puffs[i]; s.life += dt;
+    s.position.y += dt * 3; s.position.x += dt * 0.6; s.scaling.setAll(1 + s.life * 1.2);
+    s.visibility = Math.max(0, 1 - s.life / 3);
+    if (s.life > 3) { s.dispose(); puffs.splice(i, 1); }
+  }
+}
+function furnacePop(text, t = 0) {
+  const p = projectTo(FTAG_POS); if (p.behind) return;
+  const el = document.createElement("div"); el.className = "furnacePop" + (t ? " fr" + t : ""); el.innerHTML = text;
+  el.style.left = p.x + "px"; el.style.top = (p.y - 30) + "px";
+  document.body.appendChild(el); setTimeout(() => el.remove(), 1200);
+}
+function hiss() {   // "tsss" baixinho quando uma faca vira barra
+  try {
+    audio = audio || new AudioContext();
+    const t = audio.currentTime, len = audio.sampleRate * 0.3, buf = audio.createBuffer(1, len, audio.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2);
+    const n = audio.createBufferSource(), g = audio.createGain(), f = audio.createBiquadFilter();
+    f.type = "highpass"; f.frequency.value = 3000; g.gain.value = 0.05;
+    n.buffer = buf; n.connect(f).connect(g).connect(outNode()); n.start(t);
+  } catch {}
+}
+
+// ---------- jogo ----------
+let gioPhase = "away";
+let phaseT = 0, stepT = 0, shake = 0, gioWalk = 0, burst = 0, nextBurst = 6, grabAcc = 0;
+const keys = {};
+const RUN_MULT = 1.7;
+let BASE_FOV = 0;
+
+// ---------- a cama: 1 milhão de facas de verdade, cada uma conta 1 ----------
+// cnt[c] = quantas facas tem na coluna c da grade. Só a casca é desenhada: as camadas de cima e as
+// paredes expostas. O miolo fica escondido debaixo das outras, com um núcleo de aço escuro por baixo.
+const KPL = 3;                 // facas por camada em cada ponto da grade
+const TOPL = 5;                // camadas de cima sempre desenhadas
+const SLOPE = 3;               // diferença máxima de camadas entre vizinhos antes de escorregar
+const GX = Math.floor((BED.w - 1) / CELL), GZ = Math.floor((BED.l - 1) / CELL), NC = GX * GZ;
+const cnt = new Uint16Array(NC);
+const recs = Array.from({ length: NC }, () => []);
+const kt = Array.from({ length: NC }, () => []);     // tipo de cada faca da coluna, de baixo pra cima (fica fixo, vai junto quando a faca se mexe)   // facas desenhadas de cada coluna, de baixo pra cima: { i, k }
+const visStart = new Int32Array(NC);                 // facas com k < visStart estão no miolo (não desenhadas)
+const cellX = c => -BED.w / 2 + 0.5 + (c % GX + 0.5) * CELL;
+const cellZ = c => -BED.l / 2 + 0.5 + (Math.floor(c / GX) + 0.5) * CELL;
+const cellAt = (x, z) => {
+  const i = Math.floor((x + BED.w / 2 - 0.5) / CELL), j = Math.floor((z + BED.l / 2 - 0.5) / CELL);
+  return i < 0 || j < 0 || i >= GX || j >= GZ ? -1 : j * GX + i;
+};
+const layersOf = c => Math.ceil(cnt[c] / KPL);
+const layerY = l => BED.top + 0.15 + l * LAYER;
+const kY = k => layerY(Math.floor(k / KPL));
+const colTop = c => c < 0 ? BED.top : BED.top + 0.15 + layersOf(c) * LAYER;
+const NB = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+function neighbors(c) {
+  const i = c % GX, j = Math.floor(c / GX), out = [];
+  for (const [di, dj] of NB) { const ni = i + di, nj = j + dj; out.push(ni < 0 || nj < 0 || ni >= GX || nj >= GZ ? -1 : nj * GX + ni); }
+  return out;
+}
+
+// buffers das facas desenhadas (cresce se precisar)
+let bedDirty = false;
+// um conjunto de buffers por tipo de faca (cada tipo é uma malha com milhares de cópias)
+const P = KTYPES.map(t => ({ mesh: t.mesh, mat: null, col: null, max: 0, hi: 0, free: [], bd: false, cd: false }));
+let coreDirty = false;
+function allocBuffers(p, n) {
+  const m = new Float32Array(n * 16), col = new Float32Array(n * 4);
+  if (p.mat) { m.set(p.mat); col.set(p.col); }
+  p.mat = m; p.col = col; p.max = n;
+  p.mesh.thinInstanceSetBuffer("matrix", p.mat, 16, false);
+  p.mesh.thinInstanceSetBuffer("color", p.col, 4, false);
+  p.mesh.thinInstanceCount = p.hi;
+  p.mesh.isVisible = p.hi > 0;   // sem nenhuma cópia, a malha-modelo apareceria sozinha no chão (embaixo da cama)
+}
+function allocIdx(p) {
+  if (p.free.length) return p.free.pop();
+  if (p.hi >= p.max) allocBuffers(p, Math.ceil(p.max * 1.4) + 500);
+  p.mesh.thinInstanceCount = p.hi + 1; p.mesh.isVisible = true;
+  return p.hi++;
+}
+const MB = r => P[r.t].mat;                 // buffer de posição da faca r
+const _m = new BABYLON.Matrix(), _q = new BABYLON.Quaternion(), _sc = new BABYLON.Vector3(1.6, 1.6, 1.6), _t = new BABYLON.Vector3();
+function setPose(r, c, y) {
+  _t.set(cellX(c) + (Math.random() - 0.5) * CELL, y, cellZ(c) + (Math.random() - 0.5) * CELL);
+  BABYLON.Quaternion.FromEulerAnglesToRef((Math.random() - 0.5) * 0.9, Math.random() * 6.28, (Math.random() - 0.5) * 0.9, _q);
+  BABYLON.Matrix.ComposeToRef(_sc, _q, _t, _m); _m.copyToArray(MB(r), r.i * 16); P[r.t].bd = true;
+}
+function newRec(c, k, startY) {
+  const t = kt[c][k] ?? 0;
+  const r = { i: allocIdx(P[t]), k, v: 0, t };
+  setPose(r, c, startY ?? kY(k));
+  return r;
+}
+function freeRec(r) {
+  const p = P[r.t];
+  BABYLON.Matrix.ScalingToRef(0, 0, 0, _m); _m.copyToArray(p.mat, r.i * 16);
+  p.free.push(r.i); falling.delete(r); p.bd = true;
+}
+
+// qual parte da coluna precisa estar desenhada: as camadas de cima + o que aparece na parede
+function needStart(c) {
+  const L = layersOf(c); if (!L) return 0;
+  let minNb = L;
+  for (const n of neighbors(c)) minNb = Math.min(minNb, n < 0 ? 0 : layersOf(n));
+  return Math.min(Math.max(0, L - TOPL), minNb) * KPL;
+}
+function refreshCol(c) {
+  if (c < 0) return;
+  const s = needStart(c);
+  if (s < visStart[c]) {                     // revela facas que estavam no miolo (elas já estavam ali)
+    const add = [];
+    for (let k = s; k < visStart[c]; k++) add.push(newRec(c, k));
+    recs[c] = add.concat(recs[c]); visStart[c] = s; coreDirty = true;
+  }
+  shadeCol(c);
+}
+// sombreamento: quanto mais funda a faca na pilha, mais escura
+function shadeCol(c) {
+  const L = layersOf(c);
+  for (const r of recs[c]) {
+    const depth = L - 1 - Math.floor(r.k / KPL);
+    const f = Math.max(r.t === 3 ? 0.75 : 0.3, 1 - depth * 0.14), o = r.i * 4, cb = P[r.t].col;
+    cb[o] = f; cb[o + 1] = f; cb[o + 2] = f * 1.03; cb[o + 3] = 1;
+    P[r.t].cd = true;
+  }
+}
+function touch(c) { bedDirty = true; refreshCol(c); for (const n of neighbors(c)) refreshCol(n); }
+
+// física: faca sem base cai; pilha íngreme escorrega pro vizinho mais baixo
+const falling = new Set();
+function dropTo(r) { falling.add(r); }
+function updateFalling(dt) {
+  if (!falling.size) return;
+  for (const r of falling) {
+    const o = r.i * 16 + 13, target = kY(r.k), mb = MB(r);
+    r.v += 30 * dt;
+    mb[o] = Math.max(target, mb[o] - r.v * dt);
+    if (mb[o] <= target + 0.001) { mb[o] = target; r.v = 0; falling.delete(r); }
+    P[r.t].bd = true;
+  }
+}
+function moveTop(from, to, lift = 0) {      // a faca de cima de "from" vai pro topo de "to"
+  const r = recs[from].pop(); if (!r) return false;
+  cnt[from]--; kt[to].push(kt[from].pop());
+  const mb = MB(r), y = mb[r.i * 16 + 13];
+  r.k = cnt[to]; cnt[to]++; recs[to].push(r);
+  const o = r.i * 16;
+  mb[o + 12] = cellX(to) + (Math.random() - 0.5) * CELL; mb[o + 14] = cellZ(to) + (Math.random() - 0.5) * CELL;
+  mb[o + 13] = Math.max(y, kY(r.k)) + lift;
+  dropTo(r); P[r.t].bd = true;
+  return true;
+}
+function avalanche(start) {
+  const queue = [start], touched = new Set(); let ops = 0;
+  while (queue.length && ops < 600) {
+    const c = queue.shift(); touched.add(c);
+    let best = -1, bl = layersOf(c) - SLOPE;
+    for (const n of neighbors(c)) if (n >= 0 && layersOf(n) < bl) { bl = layersOf(n); best = n; }
+    if (best < 0) continue;
+    moveTop(c, best); ops++; touched.add(best);
+    queue.push(c, best);
+  }
+  for (const c of touched) touch(c);
+}
+
+// vários montes pela cama, uns maiores e outros menores (sempre o mesmo desenho por enquanto)
+let seed = 1337; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const MOUNDS = Array.from({ length: 9 }, (_, i) => ({
+  x: (rnd() - 0.5) * (BED.w - 16), z: (rnd() - 0.5) * (BED.l - 30) + 6,
+  r: 7 + rnd() * (i < 2 ? 14 : 8), h: i < 2 ? 1 : 0.35 + rnd() * 0.5,
+}));
+function moundWeight(c) {
+  const x = cellX(c), z = cellZ(c);
+  if (z < -BED.l / 2 + 9 || z > BED.l / 2 - 16) return 0;   // pé da cama livre e travesseiros livres
+  if (x > BED.w / 2 - 8 && Math.abs(z - ROPE_Z) < 8) return 0;   // deixa livre a saída da corda
+  let w = 0.015;                                                  // um pouco de faca espalhada por tudo
+  for (const m of MOUNDS) { const d2 = ((x - m.x) ** 2 + (z - m.z) ** 2) / (m.r * m.r); if (d2 < 1) w += m.h * (1 - d2) ** 1.6; }
+  return w;
+}
+function settleCounts() {                    // deixa a pilha estável antes de começar
+  const lim = SLOPE * KPL;
+  for (let pass = 0; pass < 400; pass++) {
+    let moved = 0;
+    for (let c = 0; c < NC; c++) for (const n of neighbors(c)) {
+      if (n < 0) continue;
+      const d = cnt[c] - cnt[n];
+      if (d > lim) { const m = Math.ceil((d - lim) / 2); cnt[c] -= m; cnt[n] += m; moved += m; }
+    }
+    if (!moved) break;
+  }
+}
+function buildBed(remaining, saved) {
+  if (saved) cnt.set(saved.cnt);
+  else {
+    const w = Array.from({ length: NC }, (_, c) => moundWeight(c)), wsum = w.reduce((a, b) => a + b, 0);
+    let placed = 0;
+    for (let c = 0; c < NC; c++) { const n = Math.floor(w[c] / wsum * remaining); cnt[c] = n; placed += n; }
+    while (placed < remaining) { const c = Math.floor(Math.random() * NC); if (w[c] > 0) { cnt[c]++; placed++; } }
+    settleCounts();
+  }
+  // tipos: vêm do save; cama nova (ou save antigo) sorteia uma vez e depois ficam fixos.
+  // No sorteio, as raras só vão pro miolo dos montes (escondidas): no começo nenhuma fica à mostra.
+  let pos = 0, hidden = 0, all = 0;
+  for (let c = 0; c < NC; c++) { const h = needStart(c); hidden += h; all += cnt[c]; }
+  const f = hidden > 0 ? all / hidden : 1;          // mantém a mesma quantidade total de raras
+  for (let c = 0; c < NC; c++) {
+    const a = kt[c] = new Array(cnt[c]), h = needStart(c);
+    for (let k = 0; k < cnt[c]; k++, pos++) a[k] = saved && saved.types ? (saved.types[pos >> 2] >> ((pos & 3) * 2)) & 3 : k < h ? rollType(c, k, f) : 0;
+  }
+  let visible = 0; bedTotal = 0;
+  for (let c = 0; c < NC; c++) { bedTotal += cnt[c]; visStart[c] = needStart(c); visible += cnt[c] - visStart[c]; }
+  allocBuffers(P[0], Math.ceil(visible * 1.2) + 2000);
+  for (let t = 1; t < P.length; t++) allocBuffers(P[t], Math.ceil(visible * KTYPES[t].chance * 1.6) + 300);
+  for (let c = 0; c < NC; c++) {
+    recs[c] = [];
+    for (let k = visStart[c]; k < cnt[c]; k++) recs[c].push(newRec(c, k));
+    shadeCol(c);
+  }
+  for (const p of P) { p.mesh.thinInstanceBufferUpdated("matrix"); p.mesh.thinInstanceBufferUpdated("color"); p.bd = p.cd = false; }
+  coreDirty = true; updateCore();
+}
+
+// núcleo de aço escuro: fica embaixo da casca, pra nenhuma fresta mostrar o lençol
+const CORE_X0 = -BED.w / 2 + 0.5, CORE_Z0 = -BED.l / 2 + 0.5;
+const core = BABYLON.MeshBuilder.CreateGround("core", { width: GX * CELL, height: GZ * CELL, subdivisionsX: GX, subdivisionsY: GZ, updatable: true }, scene);
+core.position.set(CORE_X0 + GX * CELL / 2, 0, CORE_Z0 + GZ * CELL / 2);
+const coreMat = mat("#34363d"); coreMat.specularColor = new BABYLON.Color3(0.25, 0.25, 0.28); core.material = coreMat; core.receiveShadows = true;
+const corePos = core.getVerticesData(BABYLON.VertexBuffer.PositionKind);
+const coreCells = [];                        // células vizinhas de cada vértice
+for (let v = 0; v < corePos.length / 3; v++) {
+  const ix = Math.round((corePos[v * 3] + GX * CELL / 2) / CELL), iz = Math.round((corePos[v * 3 + 2] + GZ * CELL / 2) / CELL);
+  const list = [];
+  for (const [a, b] of [[ix - 1, iz - 1], [ix, iz - 1], [ix - 1, iz], [ix, iz]]) list.push(a < 0 || b < 0 || a >= GX || b >= GZ ? -1 : b * GX + a);
+  coreCells.push(list);
+}
+function updateCore() {
+  if (!coreDirty) return; coreDirty = false;
+  const low = BED.top - 0.3;
+  for (let v = 0; v < coreCells.length; v++) {
+    let y = Infinity;
+    for (const c of coreCells[v]) {
+      const hl = c < 0 ? 0 : Math.floor(visStart[c] / KPL);
+      y = Math.min(y, hl > 0 ? layerY(hl) - 0.12 : low);
+    }
+    corePos[v * 3 + 1] = y;
+  }
+  core.updateVerticesData(BABYLON.VertexBuffer.PositionKind, corePos);
+  const nrm = []; BABYLON.VertexData.ComputeNormals(corePos, core.getIndices(), nrm);
+  core.updateVerticesData(BABYLON.VertexBuffer.NormalKind, nrm);
+}
+
+// salvar a cama do jeito que você deixou
+function toB64(u8) { let s = ""; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode.apply(null, u8.subarray(i, i + 8192)); return btoa(s); }
+function fromB64(str) { const b = atob(str), u8 = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u8[i] = b.charCodeAt(i); return u8; }
+function saveBed() {
+  let total = 0; for (let c = 0; c < NC; c++) total += cnt[c];
+  const types = new Uint8Array(Math.ceil(total / 4)); let pos = 0;
+  for (let c = 0; c < NC; c++) { const a = kt[c]; for (let k = 0; k < cnt[c]; k++, pos++) if (a[k]) types[pos >> 2] |= a[k] << ((pos & 3) * 2); }
+  localStorage.setItem(BED_KEY, toB64(new Uint8Array(cnt.buffer)));
+  localStorage.setItem(BED_KEY + "-tipos", toB64(types));
+  localStorage.setItem(BEDV_KEY, "4");
+}
+function loadBed() {
+  try {
+    const v = localStorage.getItem(BEDV_KEY); if (v !== "2" && v !== "3" && v !== "4") return null;
+    const s = localStorage.getItem(BED_KEY); if (!s) return null;
+    const u8 = fromB64(s); if (u8.length !== NC * 2) return null;
+    const c16 = new Uint16Array(u8.buffer);
+    let types = null;
+    if (v === "4") { const t = localStorage.getItem(BED_KEY + "-tipos"); if (t) types = fromB64(t); }
+    let total = 0; for (let c = 0; c < NC; c++) total += c16[c];
+    if (types && types.length !== Math.ceil(total / 4)) types = null;
+    return { cnt: c16, types };
+  } catch { return null; }
+}
+
+let bedTotal = 0;
+const knivesOnBed = () => Math.max(0, bedTotal);
+
+// pegar facas: a faca pra onde você está mirando (dentro do alcance). As de cima caem.
+const flying = [];
+let lastGrab = new BABYLON.Vector3();
+function aimedColumn(reach) {
+  const o = camera.position, d = camera.getDirection(BABYLON.Axis.Z);
+  for (let t = 0.3; t <= reach + 1.5; t += 0.2) {
+    const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t;
+    const c = cellAt(x, z);
+    if (c >= 0 && cnt[c] && y <= colTop(c)) return { c, y };
+  }
+  return null;
+}
+function nearestColumn(reach) {
+  let best = -1, bd = Infinity;
+  const r = Math.ceil(reach / CELL), pc = cellAt(player.position.x, player.position.z);
+  if (pc < 0) return null;
+  const pi = pc % GX, pj = Math.floor(pc / GX);
+  for (let j = Math.max(0, pj - r); j <= Math.min(GZ - 1, pj + r); j++)
+    for (let i = Math.max(0, pi - r); i <= Math.min(GX - 1, pi + r); i++) {
+      const c = j * GX + i; if (!cnt[c]) continue;
+      const dx = cellX(c) - player.position.x, dz = cellZ(c) - player.position.z, dy = colTop(c) - player.position.y;
+      const dd = dx * dx + dz * dz + dy * dy * 0.3;
+      if (dd < reach * reach && dd < bd) { bd = dd; best = c; }
+    }
+  return best < 0 ? null : { c: best, y: colTop(best) };
+}
+function foundRare(t) {
+  const kt = KTYPES[t];
+  const txt = t === 3 ? "✨ FACA DOURADA! vale 5x ✨" : t === 2 ? "🟣 Faca roxa! vale 3x" : "🔵 Faca azul! vale 2x";
+  toast(txt, "rare r" + t);
+  if (t === 3) { shing(1.6); setTimeout(() => shing(2), 90); }
+}
+function grabKnives(n, reach, manual = false) {
+  let got = 0;
+  const cap = stat("capacity");
+  if (pmode !== "bed") return 0;
+  while (got < n && S.carrying < cap) {
+    const hit = (manual && aimedColumn(reach)) || nearestColumn(reach);
+    if (!hit || !recs[hit.c].length) break;
+    const c = hit.c, list = recs[c];
+    // a faca mais de cima na camada mirada
+    const l = Math.floor((hit.y - BED.top - 0.15) / LAYER);
+    let j = list.length - 1;
+    while (j > 0 && Math.floor(list[j].k / KPL) > l) j--;
+    const r = list.splice(j, 1)[0];
+    const mb = MB(r); lastGrab.set(mb[r.i * 16 + 12], mb[r.i * 16 + 13], mb[r.i * 16 + 14]);
+    S.bagT.push(r.t); if (r.t > 0) foundRare(r.t);
+    freeRec(r); kt[c].splice(r.k, 1); cnt[c]--; bedTotal--;
+    // as de cima descem uma posição; quem muda de camada cai
+    for (let q = j; q < list.length; q++) { const o = list[q]; const before = Math.floor(o.k / KPL); o.k--; if (Math.floor(o.k / KPL) !== before) dropTo(o); }
+    S.carrying += 1; got += 1; S.lastDig = [player.position.x, player.position.z];
+    touch(c); avalanche(c);
+    if (flying.length < 25) {
+      const f = flyBases[r.t].createInstance("f"); f.isVisible = true; f.scaling.setAll(1.6);
+      f.position.copyFrom(lastGrab); f.rotation.y = Math.random() * 6;
+      flying.push(f);
+    }
+  }
+  return got;
+}
+
+// volume geral (opções)
+let master = null;
+function outNode() { if (!master) { master = audio.createGain(); master.connect(audio.destination); } master.gain.value = OPT.vol; return master; }
+// som de pisada gerado na hora (sem arquivo de áudio)
+let audio;
+function stomp(vol) {
+  try {
+    audio = audio || new AudioContext();
+    const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
+    o.type = "sine"; o.frequency.setValueAtTime(70, t); o.frequency.exponentialRampToValueAtTime(28, t + 0.35);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
+    o.connect(g).connect(outNode()); o.start(t); o.stop(t + 0.6);
+    const len = audio.sampleRate * 0.25, buf = audio.createBuffer(1, len, audio.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+    const n = audio.createBufferSource(), ng = audio.createGain(), f = audio.createBiquadFilter();
+    f.type = "lowpass"; f.frequency.value = 300; ng.gain.value = vol * 0.8;
+    n.buffer = buf; n.connect(f).connect(ng).connect(outNode()); n.start(t);
+  } catch {}
+}
+
+function endGame(won) {
+  S.over = true;
+  if (engine.isPointerLock) engine.exitPointerlock();
+  const el = document.createElement("div"); el.id = "endScreen";
+  el.innerHTML = won
+    ? `<h1>😴 O GIOBOZO DORMIU EM PAZ</h1><p>Você derreteu 1 milhão de facas a tempo. Lenda.</p><button>Jogar de novo</button>`
+    : `<h1>🩸 AAAAAI!</h1><p>O Giobozo deitou em ${fmt(knivesOnBed())} facas.<br>Você derreteu ${Math.floor(S.total).toLocaleString("pt-BR")} de 1.000.000.</p><p><small>Os bônus das Caixas Perdidas ficam com você.</small></p><button>Tentar de novo</button>`;
+  el.querySelector("button").onclick = newRun;
+  document.body.appendChild(el);
+}
+function newRun() {                 // nova noite: zera tudo, menos os bônus das caixas
+  const keep = { perk: S.perk, packs: S.packs };
+  S = { ...defaultState(), ...keep };
+  save(); resetting = true; localStorage.removeItem(BED_KEY); location.reload();
+}
+
+// chat (simulado por enquanto; depois liga no chat da Kick)
+function chatCommand(cmd, user = "chat") {
+  if (S.over) return;
+  if (cmd === "bagunca") {   // chutaram o lençol: as facas perto de você voam pra longe
+    let n = 0;
+    const valid = []; for (let c = 0; c < NC; c++) if (moundWeight(c) > 0.05) valid.push(c);
+    for (let c = 0; c < NC; c++) {
+      if (!cnt[c]) continue;
+      const dx = cellX(c) - player.position.x, dz = cellZ(c) - player.position.z;
+      if (dx * dx + dz * dz > 36) continue;
+      for (let k = 0; k < 4 && recs[c].length; k++) { const to = valid[Math.floor(Math.random() * valid.length)]; if (moveTop(c, to, 4)) { n++; touch(to); } }
+      touch(c);
+    }
+    shake = 1;
+    toast(`💬 ${user} usou !bagunça — chutou o lençol e espalhou ${fmt(n)} facas!`, "chat");
+  }
+  if (cmd === "pressa") {
+    stomp(1); shake = 2.5; burst = 3; stepT = 0.5;
+    const drop = Math.floor(S.carrying / 2);
+    if (drop > 0) {
+      const dropT = S.bagT.splice(S.bagT.length - drop, drop); S.carrying -= drop; bedTotal += drop;
+      const c = cellAt(player.position.x, player.position.z);
+      if (c >= 0) { for (let k = 0; k < drop; k++) { kt[c].push(dropT[k] ?? 0); const r = newRec(c, cnt[c], player.position.y + 0.5 + k * 0.05); cnt[c]++; recs[c].push(r); dropTo(r); } touch(c); avalanche(c); }
+    }
+    toast(`💬 ${user} usou !pressa — PUM! Giobozo pisou forte e você derrubou ${fmt(drop)} facas!`, "chat");
+  }
+  if (cmd === "ajuda") { magnetPulse = 4; toast(`💬 ${user} usou !ajuda — ímã gigante por 4s!`, "chat"); }
+}
+let magnetPulse = 0;
+
+window.addEventListener("keydown", e => {
+  if (e.key === "Tab") { e.preventDefault(); if (e.repeat) return; if (menu === "view") closeMenu(); else if (!menu) openMenu("view"); return; }
+  // 1º Esc fecha o que está aberto; Esc sem nada aberto abre a pausa
+  if (e.key === "Escape") { if (menu === "start") return; if (menu) { closeMenu(false); escClosedAt = performance.now(); } else if (started && !S.over) openMenu("pause"); return; }
+  if (menu) return;
+  keys[e.key.toLowerCase()] = true;
+  if (e.key.toLowerCase() === "e" && !e.repeat) { grabCd = GRAB_CD; handGrab(); }
+  if (e.key === " " && !e.repeat) toggleRope();
+  if (e.key === "1") chatCommand("bagunca"); if (e.key === "2") chatCommand("pressa"); if (e.key === "3") chatCommand("ajuda");
+});
+window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
+// se o jogo perde o foco (Esc, clique fora, alt-tab), solta todas as teclas pra ele não andar sozinho
+const releaseKeys = () => { for (const k in keys) keys[k] = false; };
+window.addEventListener("blur", releaseKeys);
+document.addEventListener("visibilitychange", releaseKeys);
+document.addEventListener("pointerlockchange", releaseKeys);
+document.addEventListener("mouseleave", releaseKeys);
+document.addEventListener("pointerlockerror", () => toast("Esse navegador não deixou travar o mouse — abre o jogo no Chrome ou Edge", "bad"));
+document.querySelectorAll("#chatSim button").forEach(b => b.onclick = () => chatCommand(b.dataset.cmd));
+
+const tmp = new BABYLON.Vector3();
+let pmode = "bed";                 // bed | rope | floor
+const GRAB_CD = 0.4; let grabCd = 0;
+const nearRopeTop = () => pmode === "bed" && player.position.x > BED.w / 2 - 3 && Math.abs(player.position.z - ROPE_Z) < 3;
+const nearRopeBottom = () => pmode === "floor" && Math.hypot(player.position.x - (BED.w / 2 + 2), player.position.z - ROPE_Z) < 3;
+// Espaço longe da corda = pulo
+function jump() { if ((pmode === "bed" || pmode === "floor") && jumpH <= 0.01) { jumpV = 7; jumpH = 0.001; } }
+function updateJump(dt) {
+  if (jumpH <= 0 && jumpV <= 0) return;
+  jumpV -= 22 * dt; jumpH = Math.max(0, jumpH + jumpV * dt);
+  if (jumpH <= 0) jumpV = 0;
+}
+// destino do trampolim/teletransporte: onde você estava cavando (ou perto da corda)
+function digTarget() {
+  const [x, z] = S.lastDig || [BED.w / 2 - 4, ROPE_Z];
+  const cx = BABYLON.Scalar.Clamp(x, -BED.w / 2 + 1.5, BED.w / 2 - 1.5), cz = BABYLON.Scalar.Clamp(z, -BED.l / 2 + 1.5, BED.l / 2 - 1.5);
+  return new BABYLON.Vector3(cx, Math.max(BED.top, colTop(cellAt(cx, cz))) + 0.55, cz);
+}
+const nearTramp = () => pmode === "floor" && S.lv.climb >= 4 && Math.hypot(player.position.x - TRAMP_POS.x, player.position.z - TRAMP_POS.z) < 2;
+const nearTele = () => pmode === "floor" && S.lv.climb >= 5 && Math.hypot(player.position.x - TELE_POS.x, player.position.z - TELE_POS.z) < 2.2;
+const nearBedSide = () => pmode === "floor" && (Math.abs(player.position.x) > BED.w / 2 || Math.abs(player.position.z) > BED.l / 2) && Math.abs(player.position.x) < BED.w / 2 + 3.5 && Math.abs(player.position.z) < BED.l / 2 + 3.5;
+let fly = null, jetHold = 0, jetSnd = 0;
+function launch(to, dur) {             // voo em arco até a cama (trampolim)
+  fly = { from: player.position.clone(), to, t: 0, dur }; pmode = "fly"; jumpH = 0; jumpV = 0; player.__jh = 0; dumping = false; healing = false;
+}
+function teleport() {
+  const to = new BABYLON.Vector3(BED.w / 2 - 1.5, BED.top + 0.55, ROPE_Z); player.position.copyFrom(to); pmode = "bed"; jumpH = 0; jumpV = 0; player.__jh = 0;   // mesmo ponto de saída
+  const f = $("cutFlash"); f.style.boxShadow = "inset 0 0 200px rgba(168,85,247,.9)"; f.classList.remove("show"); void f.offsetWidth; f.classList.add("show");
+  setTimeout(() => f.style.boxShadow = "", 400); shing(2.2);
+}
+function boing() {
+  try { audio = audio || new AudioContext(); const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
+    o.type = "sine"; o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(520, t + 0.3);
+    g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.45); o.connect(g).connect(outNode()); o.start(t); o.stop(t + 0.5); } catch {}
+}
+function callElevator(up) {           // up = subir pra cama; senão descer
+  elev.ride = false; elev.wantUp = up;
+  elev.target = up ? 0 : BED.top;       // primeiro a plataforma vem até você
+  elev.pending = true;
+}
+function updateClimb(dt) {
+  const l = S.lv.climb;
+  if (!jetFlames.length) makeFlames();
+  // elevador
+  if (l >= 2) {
+    const sp = 16 * dt;
+    elev.y += Math.sign(elev.target - elev.y) * Math.min(sp, Math.abs(elev.target - elev.y));
+    elevPlat.position.y = elev.y + 0.15;
+    if (Math.abs(elev.y - elev.target) < 0.01) {
+      if (elev.pending) { elev.pending = false; elev.ride = true; pmode = "elev"; elev.target = elev.wantUp ? BED.top : 0; }
+      else if (elev.ride) { elev.ride = false;
+        if (elev.wantUp) { pmode = "bed"; player.position.set(BED.w / 2 - 1.5, BED.top + 0.55, ROPE_Z); }
+        else { pmode = "floor"; player.position.set(ELEV_X + 2.4, 0.55, ROPE_Z); } }
+    }
+    if (pmode === "elev") player.position.set(ELEV_X, elev.y + 0.85, ROPE_Z);
+  }
+  // jetpack: segura Espaço do lado da cama
+  const jetting = pmode === "jet";
+  if (l >= 3 && pmode === "floor" && keys[" "] && nearBedSide()) { jetHold += dt; if (jetHold > 0.15) { pmode = "jet"; jumpH = 0; jumpV = 0; } } else if (!jetting) jetHold = 0;
+  if (pmode === "jet") {
+    if (!keys[" "]) { pmode = "fall"; fallV = 0; fallSide = Math.abs(player.position.x) - BED.w / 2 > Math.abs(player.position.z) - BED.l / 2 ? "x" : "z"; }
+    else {
+      player.position.y += 14 * dt;
+      if ((jetSnd -= dt) <= 0) { jetSnd = 0.25; hiss(); }
+      if (player.position.y >= BED.top + 0.55) {
+        const ex = Math.abs(player.position.x) - BED.w / 2, ez = Math.abs(player.position.z) - BED.l / 2;
+        if (ex > ez) player.position.x = Math.sign(player.position.x) * (BED.w / 2 - 1.2); else player.position.z = Math.sign(player.position.z) * (BED.l / 2 - 1.2);
+        player.position.y = BED.top + 0.55; pmode = "bed"; jetHold = 0;
+      }
+    }
+  }
+  jetFlames.forEach(f => { f.isVisible = pmode === "jet"; if (f.isVisible) f.scaling.y = 0.8 + Math.random() * 0.5; });
+  // trampolim: pisou, voou
+  if (nearTramp() && !fly) { boing(); launch(new BABYLON.Vector3(BED.w / 2 - 1.5, BED.top + 0.55, ROPE_Z), 1.1); }   // mesmo ponto de saída da corda/escada/elevador
+  if (pmode === "fly" && fly) {
+    fly.t += dt; const u = Math.min(1, fly.t / fly.dur);
+    BABYLON.Vector3.LerpToRef(fly.from, fly.to, u, player.position);
+    player.position.y += Math.sin(u * Math.PI) * 9;
+    if (u >= 1) { player.position.copyFrom(fly.to); pmode = "bed"; fly = null; shake = 0.6; stomp(0.25); }
+  }
+  // teletransporte gira
+  if (l >= 5) teleRing.rotation.y += dt * 2, teleRing.position.y = 1 + Math.sin(performance.now() / 300) * 0.25;
+}
+function toggleRope() {
+  const top = nearRopeTop(), bottom = nearRopeBottom();
+  if (S.lv.climb >= 2 && (top || bottom)) { callElevator(bottom); return; }
+  if (!top && !bottom) { if (!(S.lv.climb >= 3 && nearBedSide())) jump(); return; }
+  jumpH = 0; jumpV = 0; player.__jh = 0;
+  pmode = "rope"; player.position.set(BED.w / 2 + 1.6, top ? BED.top - 0.3 : 1, ROPE_Z);
+}
+function update(dt) {
+  if (S.over) return;
+  hintT -= dt; updateHand(dt); updateFalling(dt);
+  // segurar E ou o botão do mouse continua pegando
+  grabCd -= dt;
+  if ((keys.e || mouseHeld) && grabCd <= 0) { grabCd = GRAB_CD; handGrab(); }
+  let fx = 0, fz = 0;
+  if (keys.w || keys.arrowup) fz += 1; if (keys.s || keys.arrowdown) fz -= 1;
+  if (keys.a || keys.arrowleft) fx -= 1; if (keys.d || keys.arrowright) fx += 1;
+  if (pmode === "rope") {           // na corda: W sobe, S desce
+    player.position.y += fz * (S.lv.climb >= 1 ? 10 : 4) * dt;
+    if (player.position.y >= BED.top + 0.55) { pmode = "bed"; player.position.set(BED.w / 2 - 1.5, BED.top + 0.55, ROPE_Z); }
+    if (player.position.y <= 0.55) { pmode = "floor"; player.position.set(BED.w / 2 + 3, 0.55, ROPE_Z); }
+  } else if ((fx || fz) && pmode !== "fly" && pmode !== "elev" && pmode !== "jet") {
+    const fwd = camera.getDirection(BABYLON.Axis.Z); fwd.y = 0; fwd.normalize();
+    const right = new BABYLON.Vector3(fwd.z, 0, -fwd.x);
+    const dir = fwd.scale(fz).add(right.scale(fx)).normalize();
+    const running = keys.shift && fz > 0;           // Shift = corre (só pra frente)
+    player.position.addInPlace(dir.scale(stat("speed") * (running ? RUN_MULT : 1) * dt));
+  }
+  // corrida: câmera abre um pouquinho pra dar sensação de velocidade
+  const wantFov = BASE_FOV * (keys.shift && fz > 0 && pmode !== "rope" ? 1.12 : 1);
+  camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 8);
+  updateClimb(dt);
+  if (pmode === "bed") {
+    // passou da beirada: pula da cama e cai no chão
+    const ex = Math.abs(player.position.x) - BED.w / 2, ez = Math.abs(player.position.z) - BED.l / 2;
+    if (ex > 0 || ez > 0) {                  // passou da beirada (sem parede invisível)
+      fallSide = ex > ez ? "x" : "z";       // sai andando: sem teleporte, o próprio passo leva pra fora
+      pmode = "fall"; fallV = -jumpV; jumpH = 0; jumpV = 0; player.__jh = 0; dumping = false; healing = false;
+    }
+  }
+  if (pmode === "fall") {
+    fallV += 40 * dt; player.position.y -= fallV * dt;
+    // enquanto está na altura da cama, não volta pra dentro dela (desliza pela beirada)
+    // só não atravessa a lateral da cama se tentar voltar pra dentro enquanto cai
+    if (player.position.y > BED.top - 8 && Math.abs(player.position.x) < BED.w / 2 && Math.abs(player.position.z) < BED.l / 2) {
+      if (fallSide === "x") player.position.x = Math.sign(player.position.x) * BED.w / 2; else player.position.z = Math.sign(player.position.z) * BED.l / 2;
+    }
+    if (player.position.y <= 0.55) { player.position.y = 0.55; pmode = "floor"; shake = Math.min(1.2, fallV / 30); stomp(0.35); }
+  }
+  if (pmode === "bed") {
+    const groundY = Math.max(BED.top, colTop(cellAt(player.position.x, player.position.z))) + 0.55;
+    updateJump(dt);
+    const baseY = player.position.y - (player.__jh || 0);
+    player.__jh = jumpH;
+    player.position.y = baseY + (groundY - baseY) * Math.min(1, dt * 10) + jumpH;
+  } else if (pmode === "floor") {
+    player.position.x = BABYLON.Scalar.Clamp(player.position.x, ROOM.x1 + 0.5, ROOM.x2 - 0.5);
+    player.position.z = BABYLON.Scalar.Clamp(player.position.z, ROOM.z1 + 0.5, ROOM.z2 - 0.5);
+    // embaixo da cama dá pra andar: só os 4 pés atrapalham (estão na lista de sólidos). A fornalha não.
+    const px = player.position.x, pz = player.position.z;
+    for (const o of solids) {
+      if (o.on && !o.on()) continue;
+      const qx = player.position.x, qz = player.position.z;
+      if (qx > o.x1 - 0.4 && qx < o.x2 + 0.4 && qz > o.z1 - 0.4 && qz < o.z2 + 0.4) {
+        const dl = qx - (o.x1 - 0.4), dr = o.x2 + 0.4 - qx, dn = qz - (o.z1 - 0.4), df = o.z2 + 0.4 - qz, m = Math.min(dl, dr, dn, df);
+        if (m === dl) player.position.x = o.x1 - 0.4; else if (m === dr) player.position.x = o.x2 + 0.4; else if (m === dn) player.position.z = o.z1 - 0.4; else player.position.z = o.z2 + 0.4;
+      }
+    }
+    const fdx = px - FURNACE_POS.x, fdz = pz - FURNACE_POS.z;
+    if (Math.abs(fdx) < 4.6 && Math.abs(fdz) < 3.6) { if (4.6 - Math.abs(fdx) < 3.6 - Math.abs(fdz)) player.position.x = FURNACE_POS.x + Math.sign(fdx) * 4.6; else player.position.z = FURNACE_POS.z + Math.sign(fdz) * 3.6; }
+    updateJump(dt);
+    player.position.y = 0.55 + jumpH;
+  }
+  const promptEl = document.getElementById("prompt");
+  const L = S.lv.climb;
+  promptEl.textContent = nearTele() ? "E · teletransporte pra cama 🌀" : pmode === "elev" ? "🛗 Elevador..." : pmode === "jet" ? "🚀 Segura Espaço..." : (L >= 2 && nearRopeBottom()) ? "E · chamar o elevador 🛗" : (L >= 2 && nearRopeTop()) ? "E · descer de elevador 🛗" : (L >= 3 && nearBedSide() && pmode === "floor") ? "Segura ESPAÇO · jetpack 🚀" : nearKit() && !hasGlove() ? (healing ? `🩹 Curando a mão... ${Math.floor(S.handHp / handMax() * 100)}% · E pausa` : S.handHp < handMax() ? "E · fazer curativo na mão 🩹" : "Kit de curativo") : nearPC() ? "E · usar o PC do Giobozo 🖥️" : nearFurnace() ? (dumping ? `🔥 Despejando... ${fmt(S.carrying)} na mochila · E pausa` : S.carrying > 0 ? `E · despejar ${fmt(S.carrying)} faca${S.carrying > 1 ? "s" : ""} na fornalha` : "Mochila vazia") : nearRopeTop() ? (L === 1 ? "ESPAÇO · descer pela escada" : "ESPAÇO · descer pela corda de lençol") : nearRopeBottom() ? (L === 1 ? "ESPAÇO · subir pela escada" : "ESPAÇO · subir pela corda") : pmode === "rope" ? "W sobe · S desce" : "";
+  shake = Math.max(0, shake - dt * 2.5);
+  camera.position.set(player.position.x + (Math.random() - 0.5) * shake * 0.3, player.position.y + EYE + (Math.random() - 0.5) * shake * 0.3, player.position.z);
+  camera.rotation.x = BABYLON.Scalar.Clamp(camera.rotation.x, -1.3, 1.3);
+
+  // sem coleta automática: só o !ajuda do chat puxa facas sozinho por alguns segundos
+  magnetPulse = Math.max(0, magnetPulse - dt);
+  radiusRing.isVisible = false;
+  if (magnetPulse > 0) { grabAcc += 10 * dt; if (grabAcc >= 1) { const n = Math.floor(grabAcc); grabAcc -= n; grabKnives(n, stat("reach") * 3); } }
+  for (let i = flying.length - 1; i >= 0; i--) {
+    const f = flying[i];
+    BABYLON.Vector3.TransformCoordinatesToRef(HAND_REST, camera.getWorldMatrix(), tmp);
+    BABYLON.Vector3.LerpToRef(f.position, tmp, Math.min(1, dt * 12), f.position);
+    f.scaling.scaleInPlace(Math.max(0.85, 1 - dt * 4));
+    if (BABYLON.Vector3.Distance(f.position, tmp) < 0.15) { f.dispose(); flying.splice(i, 1); }
+  }
+  for (const p of P) {
+    if (p.bd) { p.mesh.thinInstanceBufferUpdated("matrix"); p.bd = false; }
+    if (p.cd) { p.mesh.thinInstanceBufferUpdated("color"); p.cd = false; }
+  }
+  updateCore();
+  const capMax = stat("capacity");
+  bag.scaling.setAll(1 + Math.min(1.5, S.carrying / Math.max(1, capMax)));
+
+  // fornalha
+  if (S.queue > 0) {
+    S.meltAcc += stat("melt") * dt;
+    const n = Math.min(S.queue, Math.floor(S.meltAcc));
+    if (n > 0) {                       // derrete na ordem em que entrou; cada faca mostra o próprio valor
+      S.meltAcc -= n; S.queue -= n; S.total += n;
+      for (let q = 0; q < n; q++) S.bars += KTYPES[S.queueT.shift() ?? 0].mult * stat("yield");   // sem número na fornalha: as barras sobem lá no canto
+      hiss();
+    }
+  } else S.meltAcc = 0;
+  updateFurnaceTag(dt); updateDump(dt); updateHeal(dt);
+  mouthMat.emissiveColor = S.queue > 0
+    ? new BABYLON.Color3(1, 0.3 + Math.sin(performance.now() / 120) * 0.15, 0.05)
+    : new BABYLON.Color3(0.35, 0.12, 0.05);
+
+  // Giobozo: vem chegando conforme o progresso, mas só deita quando a cama estiver limpa (1 milhão)
+  S.elapsed += dt;
+  if (gioPhase !== "lying") {
+    const target = Math.pow(Math.min(1, S.total / GOAL), 0.6);
+    gioWalk += (target - gioWalk) * Math.min(1, dt * (burst > 0 ? 0.8 : 0.05));
+    BABYLON.Vector3.LerpToRef(DOOR_POS, BEDSIDE_POS, gioWalk, gio.position);
+    gio.rotation.set(0, Math.atan2(BEDSIDE_POS.x - DOOR_POS.x, BEDSIDE_POS.z - DOOR_POS.z), 0);
+    updateGioShadow();
+    if ((nextBurst -= dt) <= 0) { nextBurst = STOMP_EVERY * (0.6 + Math.random() * 0.8); burst = 3 + Math.floor(Math.random() * 3); stepT = 0; }
+    if (burst > 0) {
+      stepT -= dt;
+      if (stepT <= 0) {
+        stepT = 0.9; burst--;
+        const near = 1 - BABYLON.Scalar.Clamp(BABYLON.Vector3.Distance(gio.position, player.position) / 260, 0, 1);
+        stomp(0.12 + near * 0.88); shake = 0.25 + near * 1.8;
+      }
+      gio.position.y = Math.max(0, Math.sin((stepT / 0.9) * Math.PI)) * 2;
+    } else gio.position.y = 0;
+    if (S.total >= GOAL) { gioPhase = "lying"; phaseT = 0; stomp(1); shake = 3; }
+  } else {
+    phaseT += dt;
+    const t = Math.min(1, phaseT / 1.2);
+    gio.position.set(BABYLON.Scalar.Lerp(BEDSIDE_POS.x, 0, t), BABYLON.Scalar.Lerp(0, BED.top + 2.6 * GIO_SCALE, t), BABYLON.Scalar.Lerp(BEDSIDE_POS.z, -BED.l / 2 + 2, t));
+    gio.rotation.set(t * Math.PI / 2, 0, 0);
+    if (phaseT > 1.6) endGame(true);
+  }
+}
+
+// ---------- menus (pausa) ----------
+let menu = null, started = false, ignoreUnlock = false;
+const MENUS = { shop: "shopModal", view: "shopModal", pause: "pauseMenu", start: "startScreen" };
+function openMenu(name) {
+  if (menu) $(MENUS[menu]).classList.add("hidden");
+  menu = name; releaseKeys(); mouseHeld = false; dumping = false;
+  $(MENUS[name]).classList.remove("hidden");
+  if (name === "shop" || name === "view") {
+    $("shopTitle").textContent = name === "shop" ? "GioShop — PC do Giobozo" : "📋 Upgrades (só olhando)";
+    $("shopHint").textContent = name === "shop" ? "Esc fecha" : "Pra comprar, vai no PC do Giobozo (escrivaninha) · Tab fecha";
+    $("shopModal").classList.toggle("viewOnly", name === "view");
+    $("shopModal").classList.toggle("monitor", name === "shop");
+    renderHud();
+  }
+  if (document.pointerLockElement === canvas) { ignoreUnlock = true; document.exitPointerLock(); }
+  save(); flashSave();
+}
+let escClosedAt = -1e9;
+function closeMenu(lock = true) {
+  if (!menu || menu === "zoom") return;
+  if (menu === "shop" && zoomRot) { camera.rotation.copyFrom(zoomRot); zoomRot = null; }
+  $(MENUS[menu]).classList.add("hidden"); menu = null; started = true;
+  // o navegador não deixa travar o mouse num Esc: aí o próximo clique trava (sem abrir a pausa)
+  if (lock) lockMouse(); else toast("🖱️ Clique pra voltar a jogar", "");
+}
+document.addEventListener("pointerlockchange", () => {
+  const locked = document.pointerLockElement === canvas;
+  const justClosed = performance.now() - escClosedAt < 600;      // o mesmo Esc que fechou a loja/Tab não abre a pausa
+  if (!locked && !menu && started && !ignoreUnlock && !justClosed && !S.over) openMenu("pause");   // Esc soltou o mouse: pausa
+  ignoreUnlock = false;
+});
+function flashSave() { const el = $("saveIcon"); el.classList.remove("show"); void el.offsetWidth; el.classList.add("show"); }
+
+// ---------- interface ----------
+const $ = id => document.getElementById(id);
+let activeCat = "eu";
+function buildShop() {
+  const tabs = $("shopTabs"), root = $("upgrades"); tabs.innerHTML = ""; root.innerHTML = "";
+  for (const [ck, g] of Object.entries(UPGRADES)) {
+    const t = document.createElement("button"); t.className = "cat" + (g.locked ? " locked" : ""); t.dataset.cat = ck;
+    t.innerHTML = `<span class="ic">${g.icon}</span><span>${g.title}${g.locked ? " 🔒" : ""}</span>`;
+    t.onclick = () => { activeCat = ck; showCat(); };
+    tabs.appendChild(t);
+    const div = document.createElement("div"); div.className = "group"; div.dataset.cat = ck;
+    div.innerHTML = `<h3>${g.icon} ${g.title}</h3>`;
+    if (g.locked) div.innerHTML += `<p class="soon">🔒 Em breve. Essa ferramenta ainda está sendo inventada.</p>`;
+    for (const [key, def] of Object.entries(g.items)) {
+      const b = document.createElement("button"); b.className = "up"; b.dataset.key = key;
+      b.onclick = () => buy(key, def);
+      div.appendChild(b); def.btn = b;
+    }
+    root.appendChild(div);
+  }
+  showCat();
+}
+function showCat() {
+  for (const el of document.querySelectorAll("#shopTabs .cat")) el.classList.toggle("on", el.dataset.cat === activeCat);
+  for (const el of document.querySelectorAll("#upgrades .group")) el.style.display = el.dataset.cat === activeCat ? "" : "none";
+}
+function buy(key, def) {
+  if (menu !== "shop") return;
+  if (def.step) {                       // subida: só compra o próximo da fila
+    if (S.lv.climb !== def.step - 1 || S.bars < def.price) return;
+    S.bars -= def.price; S.lv.climb = def.step;
+    toast(`${def.icon} ${def.name} comprado!`, "good"); applyClimbVisuals(); return;
+  }
+  const c = upCost(def, S.lv[key]);
+  if (S.bars < c || (def.max && S.lv[key] >= def.max)) return;
+  S.bars -= c; S.lv[key]++;
+  if (key === "glove") { S.handHp = handMax(); updateHandLook(); }
+  if (key === "hp") { S.handHp += 4; updateHandLook(); }
+  toast(`⬆️ ${def.name} nível ${S.lv[key]}`, "good");
+}
+
+const PERKS = [
+  { r: "comum",    w: 55, list: [["Cadarço novo", "speed", 1.1], ["Bolso extra", "capacity", 1.1], ["Luva grudenta", "radius", 1.1], ["Lenha seca", "melt", 1.1]] },
+  { r: "raro",     w: 30, list: [["Tênis de mola", "speed", 1.25], ["Mochila de trilha", "capacity", 1.3], ["Ímã de geladeira", "radius", 1.25], ["Carvão turbinado", "melt", 1.3], ["Molde de prata", "yield", 1.2]] },
+  { r: "epico",    w: 12, list: [["Patins a jato", "speed", 1.5], ["Carrinho de mão", "capacity", 1.7], ["Fornalha dupla", "melt", 1.7], ["Molde de ouro", "yield", 1.5]] },
+  { r: "lendario", w: 3,  list: [["Faca do 67", "yield", 2.67], ["Sono pesado do Giobozo", "melt", 2.5]] },
+];
+const RARITY_LABEL = { comum: "Comum", raro: "Raro", epico: "Épico", lendario: "Lendário" };
+const STAT_LABEL = { speed: "velocidade", capacity: "mochila", radius: "alcance", melt: "derretimento", yield: "barras por faca" };
+function openPack() {
+  if (menu !== "shop") return;
+  const c = packCost(); if (S.bars < c) return;
+  S.bars -= c; S.packs++;
+  let roll = Math.random() * 100, tier = PERKS[0];
+  for (const t of PERKS) { if ((roll -= t.w) < 0) { tier = t; break; } }
+  const [name, key, mult] = tier.list[Math.floor(Math.random() * tier.list.length)];
+  S.perk[key] *= mult;
+  const card = $("packCard"); $("packModal").classList.remove("hidden");
+  card.className = "card spin"; $("packRarity").textContent = "abrindo...";
+  $("packDesc").textContent = ""; $("packClose").style.visibility = "hidden";
+  const pool = PERKS.flatMap(t => t.list.map(p => p[0])); let spins = 0;
+  const iv = setInterval(() => {
+    $("packName").textContent = pool[Math.floor(Math.random() * pool.length)];
+    if (++spins > 14) {
+      clearInterval(iv);
+      card.className = "card r-" + tier.r;
+      $("packRarity").textContent = RARITY_LABEL[tier.r];
+      $("packName").textContent = name;
+      $("packDesc").textContent = `+${Math.round((mult - 1) * 100)}% ${STAT_LABEL[key]} (permanente)`;
+      $("packClose").style.visibility = "visible";
+    }
+  }, 80);
+}
+// Caixa Perdida fora do jogo por enquanto (ideia nova depois)
+$("packClose").onclick = () => $("packModal").classList.add("hidden");
+var resetting = false; let resetArmed = false;
+$("resetBtn").onclick = () => {
+  if (!resetArmed) { resetArmed = true; $("resetBtn").textContent = "Clica de novo pra apagar tudo"; $("resetBtn").style.opacity = 1;
+    setTimeout(() => { resetArmed = false; $("resetBtn").textContent = "Resetar"; $("resetBtn").style.opacity = ""; }, 3000); return; }
+  resetting = true; localStorage.removeItem(KEY); localStorage.removeItem(BED_KEY); location.reload();
+};
+
+function toast(text, cls = "") {
+  const t = document.createElement("div"); t.className = "toast " + cls; t.textContent = text;
+  $("toasts").appendChild(t); setTimeout(() => t.remove(), 2900);
+}
+
+function renderHud() {
+  $("bars").textContent = fmt(Math.floor(S.bars));
+  $("carry").textContent = `${fmt(S.carrying)} / ${fmt(stat("capacity"))}`;
+  $("bagHud").classList.toggle("full", S.carrying >= stat("capacity"));
+  $("handHud").classList.toggle("hidden", hasGlove());
+  $("handFill").style.width = (S.handHp / handMax() * 100) + "%";
+  $("handNum").textContent = `${Math.floor(S.handHp)} / ${handMax()}`;
+  $("handHud").classList.toggle("low", S.handHp <= handMax() * 0.25);
+  $("nightLabel").textContent = "Uma noite só";
+  $("gioText").textContent = gioPhase === "lying" ? "😴 GIOBOZO DEITOU NUMA CAMA LIMPA" : burst > 0 ? "👣 PUM... PUM... GIOBOZO SE APROXIMANDO" : "Giobozo vindo deitar...";
+  $("gioFill").style.width = Math.min(100, gioWalk * 100) + "%";
+  $("bedCount").textContent = `Facas na cama: ${fmt(knivesOnBed())} · derretidas: ${Math.floor(S.total).toLocaleString("pt-BR")}`;
+  for (const g of Object.values(UPGRADES)) for (const [key, def] of Object.entries(g.items)) {
+    if (def.step) {
+      const have = S.lv.climb >= def.step, next = S.lv.climb === def.step - 1, prev = def.step === 1 ? "Corda de lençol" : Object.values(g.items)[def.step - 2].name;
+      def.btn.disabled = menu !== "shop" || !next || S.bars < def.price;
+      def.btn.classList.toggle("owned", have);
+      def.btn.style.display = have || next ? "" : "none";   // só aparecem os comprados e o próximo da fila
+      def.btn.innerHTML = `<span class="upIc">${def.icon}</span><span class="upMain"><div class="name">${def.name}</div><div class="info">${def.info()}</div></span><span class="cost">${have ? "✔ comprado" : next ? `${fmt(def.price)} ${BAR}` : `🔒 ${fmt(def.price)} ${BAR}`}</span>`;
+      continue;
+    }
+    const c = upCost(def, S.lv[key]);
+    const maxed = def.max && S.lv[key] >= def.max;
+    def.btn.disabled = menu !== "shop" || S.bars < c || maxed;
+    def.btn.innerHTML = `<span class="upIc">${def.icon || ""}</span><span class="upMain"><div class="name">${def.name} ${def.max ? "" : `<small>nv ${S.lv[key]}</small>`}</div><div class="info">${def.info(S.lv[key])}</div></span><span class="cost">${maxed ? "✔ comprado" : `${fmt(c)} ${BAR}`}</span>`;
+  }
+  $("shopBars").innerHTML = `Você tem ${fmt(Math.floor(S.bars))} ${BAR}`;
+}
+
+// ---------- início ----------
+if (!Array.isArray(S.bagT)) S.bagT = [];
+while (S.bagT.length < S.carrying) S.bagT.unshift(0);           // saves antigos: facas comuns
+if (S.bagT.length > S.carrying) S.bagT.length = Math.max(0, S.carrying);
+delete S.carryVal;
+if (!Array.isArray(S.queueT)) S.queueT = [];
+while (S.queueT.length < S.queue) S.queueT.push(0);              // saves antigos: comuns
+if (S.queueT.length > S.queue) S.queueT.length = Math.max(0, Math.floor(S.queue));
+delete S.queueVal;
+buildShop();
+if (S.lv.climb == null) S.lv.climb = 0;
+applyClimbVisuals();
+BASE_FOV = camera.fov;
+S.handHp = Math.min(S.handHp, handMax());
+updateHandLook();
+if (S.__away > 10 && S.queue > 0) {           // progresso offline da fornalha
+  const n = Math.min(S.queue, Math.floor(stat("melt") * S.__away));
+  let v = 0; for (let q = 0; q < n; q++) v += KTYPES[S.queueT.shift() ?? 0].mult;
+  S.queue -= n; S.total += n; S.bars += v * stat("yield");
+  setTimeout(() => toast(`🔥 Enquanto você tava fora a fornalha derreteu ${fmt(n)} facas`, "good"), 500);
+}
+delete S.__away;
+if (S.over) newRun();
+buildBed(Math.max(0, GOAL - Math.floor(S.total) - Math.ceil(S.queue) - Math.ceil(S.carrying)), loadBed());
+bedReady = true;
+gioWalk = Math.pow(Math.min(1, S.total / GOAL), 0.6);
+let hudT = 0, saveT = 0, bedSaveT = 0;
+engine.runRenderLoop(() => {
+  const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
+  if (!menu) update(dt);
+  if ((hudT += dt) > 0.1) { hudT = 0; renderHud(); }
+  // progresso a cada 10s; a cama (pesada) só a cada 30s e só se mudou
+  if ((saveT += dt) > 10) { saveT = 0; saveProgress(); flashSave(); }
+  if ((bedSaveT += dt) > 30) { bedSaveT = 0; if (bedDirty && bedReady && !resetting) { saveBed(); bedDirty = false; } }
+  scene.render();
+});
+window.addEventListener("resize", () => engine.resize());
+window.addEventListener("beforeunload", save);
+document.addEventListener("visibilitychange", () => { if (document.hidden) save(); });
+// botões dos menus
+$("startBtn").onclick = () => closeMenu();
+$("resumeBtn").onclick = () => closeMenu();
+$("saveBtn").onclick = () => { save(); flashSave(); toast("💾 Jogo salvo", "good"); };
+$("quitBtn").onclick = () => { save(); openMenu("start"); $("startBtn").textContent = "Continuar"; };
+$("shopClose").onclick = () => closeMenu();
+$("optSens").value = OPT.sens; $("optVol").value = OPT.vol;
+const saveOpt = () => localStorage.setItem("facas-opcoes", JSON.stringify(OPT));
+$("optSens").oninput = e => { OPT.sens = +e.target.value; saveOpt(); };
+$("optVol").oninput = e => { OPT.vol = +e.target.value; saveOpt(); if (master) master.gain.value = OPT.vol; };
+if (S.total > 0 || S.carrying > 0) $("startBtn").textContent = "Continuar";
+openMenu("start");
