@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Salvando o Giobozo — playtest</title>
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
   <style>/* só no teste da subida */
     .up.owned:disabled { opacity: 1; border-color: #22c55e; background: rgba(34,197,94,.12); }
     .up.owned .cost { color: #4ade80; font-weight: 700; }
@@ -18,6 +18,17 @@
     #slowTag { background: rgba(70,16,16,.9); color: #fecaca; border: 2px solid #ef4444; }          /* debuff = vermelho */
     #boostTag { background: rgba(20,83,45,.9); color: #bbf7d0; border: 2px solid #22c55e; }        /* buff = verde */
     #slowTag.on, #boostTag.on { display: block; }
+    #phoneTag { display: none; padding: 5px 14px; border-radius: 999px; font: 800 15px system-ui; letter-spacing: .3px; background: rgba(66,45,4,.92); color: #fde68a; border: 2px solid #f59e0b; }
+    #phoneTag.on { display: block; animation: phoneBlink 1s ease-in-out infinite; }
+    @keyframes phoneBlink { 50% { background: rgba(120,70,4,.95); } }
+    #phoneMark { position: fixed; z-index: 5; display: none; font-size: 46px; transform: translate(-50%, -100%); pointer-events: none; filter: drop-shadow(0 2px 6px rgba(0,0,0,.7)); }
+    #phoneBubble { position: fixed; left: 50%; bottom: 70px; transform: translateX(-50%); width: min(680px, 90vw); display: none; z-index: 6; padding: 12px 18px 14px; border-radius: 18px;
+      background: rgba(255,255,255,.95); color: #1b1b22; font: 600 17px/1.35 system-ui; box-shadow: 0 6px 24px rgba(0,0,0,.5); pointer-events: none; }
+    #phoneBubble.on { display: block; }
+    #phoneBubble .who { font: 800 13px system-ui; color: #b45309; margin-bottom: 4px; }
+    #phoneBubble .txt { min-height: 46px; }
+    #phoneBubble .bar { margin-top: 8px; height: 5px; border-radius: 3px; background: rgba(0,0,0,.12); overflow: hidden; }
+    #phoneBubble .bar i { display: block; height: 100%; width: 0; background: #f59e0b; }
     #slowFx { position: fixed; inset: 0; pointer-events: none; z-index: 4; opacity: 0; transition: opacity .4s;
       background: radial-gradient(ellipse at center, rgba(0,0,0,0) 32%, rgba(0,0,0,.72) 65%, rgba(0,0,0,.97) 100%); }
     #slowFx.on { opacity: 1; animation: slowPulse 1.6s ease-in-out infinite; }
@@ -101,6 +112,6 @@
 
   <button id="resetBtn" title="Apagar progresso">Resetar</button>
 
-  <script src="game.js?v=8"></script>
+  <script src="game.js?v=9"></script>
 </body>
 </html>

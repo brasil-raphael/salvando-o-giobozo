@@ -42,6 +42,10 @@ const UPGRADES = {
     glove:    { name: "Luva anti-corte", icon: "🧤", base: 5000, growth: 1, max: 1, info: l => l > 0 ? "nunca mais se corta" : "nunca mais se corta (valor provisório)" },
     reach:    { name: "Braço longo", icon: '<span class="reachIc">🤚<i></i></span>', base: 10, growth: 1.6, info: l => `alcance ${stat("reach").toFixed(1)}` },
   }},
+  telefone: { title: "Telefone", icon: "📞", items: {
+    // preço simbólico até a economia ser balanceada
+    debt:     { name: "Quitar a dívida", icon: "💸", base: 25, growth: 1, max: 1, info: l => l > 0 ? "dívida paga: o cobrador nunca mais liga" : "o telefone para de tocar pra sempre (valor simbólico)" },
+  }},
   pa:       { title: "Pá",       icon: "🪏", locked: true, items: {} },
   ima:      { title: "Ímã",      icon: "🧲", locked: true, items: {} },
   aspirador:{ title: "Aspirador", icon: "🌀", locked: true, items: {} },
@@ -55,8 +59,8 @@ const BAR = '<span class="ingot"></span>';   // ícone de barra de aço
 
 const defaultState = () => ({
   bars: 0, total: 0, elapsed: 0, over: false, carrying: 0, bagT: [], queue: 0, queueT: [], meltAcc: 0, packs: 0, handHp: 10,
-  lv: { climb: 0, speed: 0, capacity: 0, radius: 0, reach: 0, glove: 0, heal: 0, hp: 0, melt: 0, yield: 0, dump: 0 },
-  perk: { climb: 1, speed: 1, capacity: 1, radius: 1, reach: 1, glove: 1, heal: 1, hp: 1, melt: 1, yield: 1, dump: 1 },
+  lv: { climb: 0, speed: 0, capacity: 0, radius: 0, reach: 0, glove: 0, heal: 0, hp: 0, melt: 0, yield: 0, dump: 0, debt: 0 },
+  perk: { debt: 1, climb: 1, speed: 1, capacity: 1, radius: 1, reach: 1, glove: 1, heal: 1, hp: 1, melt: 1, yield: 1, dump: 1 },
   savedAt: Date.now(),
 });
 let S = load();
@@ -704,7 +708,7 @@ const dropBag = new BABYLON.TransformNode("dropBag", scene);
 const bagTop = new BABYLON.Vector3();
 const MOUTH_POS = new BABYLON.Vector3(FURNACE_POS.x - 4.3, 2.4, FURNACE_POS.z);
 function depositFurnace() {
-  if (dumping) return;                       // E não pausa: só sair de perto para
+  if (dumping || phoneBusy()) return;                       // E não pausa: só sair de perto para
   if (S.carrying <= 0) { if (hintT <= 0) { toast("🎒 Mochila vazia — vai catar faca na cama", ""); hintT = 1.5; } return; }
   dumping = true; dumpAcc = 1;   // a primeira sai na hora
 }
@@ -762,6 +766,104 @@ scene.onBeforeRenderObservable.add(() => {
   camera.setTarget(look);
   if (t >= 1) { zoomT = -1; menu = null; openMenu("shop"); }
 });
+// ---------- telefone (a cobrança por engano) ----------
+// toca de vez em quando (chance por pegada) e trava tudo até atender e ouvir a ligação inteira
+const PH = { x: DX - 11, z: DZ - 42 };                 // no chão, à direita do PC (de quem olha pro monitor), do tamanho do jogador
+const PHONE_CHANCE = 0.01, PHONE_CALL = 20, PHONE_CONT = 2;   // 1% por pegada · ligação de 20 s · ferramenta contínua rola a cada 2 s
+const PHONE_TXT = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.";
+const phone = { st: "idle", t: 0, ringT: 0, syl: 0, cont: 0 };
+const phoneBusy = () => phone.st !== "idle";
+const nearPhone = () => pmode === "floor" && Math.hypot(player.position.x - PH.x, player.position.z - PH.z) < 3.4;
+const phoneRoot = new BABYLON.TransformNode("phoneRoot", scene); phoneRoot.position.set(PH.x, 0, PH.z);
+const phoneLamp = mat("#3a0a0a");
+let phoneHandset;
+(() => {
+  const red = mat("#b3121a"), blk = mat("#15151a"), cream = mat("#e8e2d0");
+  const add = (m, x, y, z, mt) => { m.parent = phoneRoot; m.position.set(x, y, z); m.material = mt; m.receiveShadows = true; shadows.addShadowCaster(m); return m; };
+  const B = (w, h, d, x, y, z, mt) => add(BABYLON.MeshBuilder.CreateBox("ph", { width: w, height: h, depth: d }, scene), x, y, z, mt);
+  B(1.5, 0.7, 1.9, 0, 0.35, 0, red);                                     // base
+  B(0.9, 0.12, 1.0, -0.2, 0.74, 0, blk).rotation.z = 0.25;                // plaquinha do teclado
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) B(0.14, 0.05, 0.16, -0.32 - i * 0.0, 0.83, -0.4 + j * 0.27, cream).position.x = -0.5 + i * 0.22;
+  const hs = new BABYLON.TransformNode("phoneHandset", scene); hs.parent = phoneRoot; hs.position.set(0.38, 0.95, 0); phoneHandset = hs;
+  const part = (m, x, y, z) => { m.parent = hs; m.position.set(x, y, z); m.material = blk; shadows.addShadowCaster(m); return m; };
+  part(BABYLON.MeshBuilder.CreateBox("phg", { width: 0.28, height: 0.2, depth: 1.5 }, scene), 0, 0.12, 0);
+  part(BABYLON.MeshBuilder.CreateBox("phe1", { width: 0.4, height: 0.5, depth: 0.5 }, scene), 0, 0, 0.78);
+  part(BABYLON.MeshBuilder.CreateBox("phe2", { width: 0.4, height: 0.5, depth: 0.5 }, scene), 0, 0, -0.78);
+  const lamp = BABYLON.MeshBuilder.CreateSphere("phLamp", { diameter: 0.2, segments: 8 }, scene); add(lamp, -0.55, 0.78, 0.8, phoneLamp);
+  solid(PH.x - 0.9, PH.x + 0.9, PH.z - 1.2, PH.z + 1.2);
+})();
+// avisos na tela: faixa em cima do alerta, balão de texto embaixo, 📞 flutuando em cima do aparelho
+const phoneTag = document.createElement("div"); phoneTag.id = "phoneTag"; document.getElementById("statusCol").appendChild(phoneTag);
+const phoneMark = document.createElement("div"); phoneMark.id = "phoneMark"; phoneMark.textContent = "📞"; document.body.appendChild(phoneMark);
+const phoneBubble = document.createElement("div"); phoneBubble.id = "phoneBubble";
+phoneBubble.innerHTML = `<div class="who">📞 Alô?</div><div class="txt"></div><div class="bar"><i></i></div>`; document.body.appendChild(phoneBubble);
+const phoneTxt = phoneBubble.querySelector(".txt"), phoneBar = phoneBubble.querySelector(".bar i");
+const PHONE_MARK_POS = new BABYLON.Vector3(PH.x, 4.2, PH.z);
+function phoneCtx() { audio = audio || new AudioContext(); return audio; }
+function phoneBell() {                                  // "trrrrring": dois tons alternando rápido
+  try {
+    const a = phoneCtx(), t = a.currentTime, d = Math.hypot(player.position.x - PH.x, player.position.z - PH.z);
+    const v = Math.max(0.3, Math.min(1, 1.4 - d / 140)) * 0.16;
+    const o = a.createOscillator(), g = a.createGain(); o.type = "square";
+    for (let i = 0; i < 18; i++) o.frequency.setValueAtTime(i % 2 ? 1250 : 950, t + i * 0.045);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + 0.02); g.gain.setValueAtTime(v, t + 0.78); g.gain.linearRampToValueAtTime(0.0001, t + 0.84);
+    const f = a.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 2600;
+    o.connect(f).connect(g).connect(outNode()); o.start(t); o.stop(t + 0.86);
+  } catch {}
+}
+const VOWELS = [[700, 1100], [500, 1500], [350, 2300], [450, 800], [600, 1700]];
+function phoneBla() {                                   // uma "sílaba" de murmúrio: blá, blé, blu...
+  try {
+    const a = phoneCtx(), t = a.currentTime, dur = 0.11 + Math.random() * 0.12, f0 = 105 + Math.random() * 55;
+    const o = a.createOscillator(); o.type = "sawtooth"; o.frequency.setValueAtTime(f0 * 1.12, t); o.frequency.linearRampToValueAtTime(f0, t + dur);
+    const g = a.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.5, t + 0.025); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const [f1, f2] = VOWELS[Math.floor(Math.random() * VOWELS.length)];
+    for (const [fc, q, gn] of [[f1, 5, 1], [f2, 7, 0.55]]) {
+      const b = a.createBiquadFilter(); b.type = "bandpass"; b.frequency.value = fc; b.Q.value = q;
+      const gg = a.createGain(); gg.gain.value = gn; o.connect(b).connect(gg).connect(g);
+    }
+    const out = a.createGain(); out.gain.value = 0.55; g.connect(out).connect(outNode()); o.start(t); o.stop(t + dur + 0.02);
+  } catch {}
+}
+function phoneRing(force = false) {          // force: só o botão de teste (ignora dívida paga)
+  if ((S.lv.debt > 0 && !force) || phone.st !== "idle" || S.over || gioPhase !== "away") return;
+  phone.st = "ring"; phone.t = 0; phone.ringT = 0;
+  dumping = false; healing = false; mouseHeld = false;     // larga tudo o que estava fazendo
+  toast("📞 O telefone tá tocando! Vai atender, ele fica ao lado do PC do Giobozo", "bad");
+}
+const phoneRoll = () => { if (Math.random() < PHONE_CHANCE) phoneRing(); };
+function phoneContinuous(sec) { phone.cont += sec; while (phone.cont >= PHONE_CONT) { phone.cont -= PHONE_CONT; phoneRoll(); } }   // ímã/aspirador: uma chance a cada 2 s puxando faca
+function phoneAnswer() { phone.st = "call"; phone.t = 0; phone.syl = 0; toast("📞 Alô?", "good"); }
+function phoneHangUp() { phone.st = "idle"; phone.t = 0; toast("📞 Chamada encerrada. Pode voltar ao trabalho", "good"); }
+function updatePhone(dt) {
+  const ring = phone.st === "ring", call = phone.st === "call";
+  phoneTag.classList.toggle("on", ring || call);
+  if (ring) phoneTag.textContent = nearPhone() ? "📞 Tocando! Aperta E pra atender" : "📞 Telefone tocando! Vai atender (ao lado do PC)";
+  else if (call) phoneTag.textContent = `📞 Na ligação... ${Math.max(0, Math.ceil(PHONE_CALL - phone.t))}s`;
+  phoneBubble.classList.toggle("on", call);
+  let wob = 0;
+  if (ring) {
+    phone.t += dt; phone.ringT -= dt;
+    if (phone.ringT <= 0) { phone.ringT = 1.7; phoneBell(); }
+    wob = Math.sin(phone.t * 48);
+    phoneLamp.emissiveColor.set(Math.sin(phone.t * 9) > 0 ? 1 : 0.1, 0.05, 0.05);
+  } else {
+    phoneLamp.emissiveColor.set(call ? 0.1 : 0, call ? 0.9 : 0, call ? 0.2 : 0);
+    if (call) {
+      phone.t += dt; phone.syl -= dt;
+      if (phone.syl <= 0) { phone.syl = 0.16 + Math.random() * 0.28; phoneBla(); }
+      const w = PHONE_TXT.split(" "), n = Math.ceil(w.length * Math.min(1, phone.t / (PHONE_CALL * 0.9)));
+      phoneTxt.textContent = w.slice(0, n).join(" "); phoneBar.style.width = Math.min(100, phone.t / PHONE_CALL * 100) + "%";
+      if (phone.t >= PHONE_CALL) phoneHangUp();
+    }
+  }
+  phoneRoot.rotation.z = wob * 0.035; phoneRoot.position.y = Math.abs(wob) * 0.05;
+  phoneHandset.position.y = 0.95 + (ring ? Math.abs(Math.sin(phone.t * 48 + 1)) * 0.07 : call ? 0.25 : 0);
+  const mp = ring ? projectTo(PHONE_MARK_POS) : null;
+  phoneMark.style.display = mp && !mp.behind ? "block" : "none";
+  if (mp) { phoneMark.style.left = mp.x + "px"; phoneMark.style.top = mp.y + Math.sin(performance.now() / 120) * 6 + "px"; }
+}
+
 // ---------- vida da mão (cortes) ----------
 const handMax = () => stat("handHp");
 const CUT = 1;                   // cada uso da mão (pegada) tira 1 de vida, pegue 1 ou várias facas. Vida da mão: stat("handHp") (10 no início). Cura: ~8s no kit
@@ -795,14 +897,19 @@ function handGrab() {
   if (S.over || menu) return;
   if (S.lv.climb >= 2 && (nearRopeTop() || nearRopeBottom())) { callElevator(nearRopeBottom()); grabCd = 9; return; }
   if (nearTele()) { teleport(); grabCd = 9; return; }
+  if (phoneBusy()) {            // telefone tocando/na ligação: nada de trabalhar
+    if (phone.st === "ring" && nearPhone()) { phoneAnswer(); grabCd = 1; }
+    else if (phone.st === "ring" && hintT <= 0) { toast("📞 Atende o telefone primeiro! Ele fica ao lado do PC do Giobozo", "bad"); hintT = 1.5; }
+    return;
+  }
   if (nearKit() && !hasGlove()) { if (S.handHp < handMax()) healing = true; else if (hintT <= 0) { toast("✋ A mão tá inteira", ""); hintT = 1.5; } grabCd = 9; return; }
   if (nearPC()) { zoomToMonitor(); return; }
   if (nearFurnace()) { depositFurnace(); grabCd = 9; return; }   // E na fornalha entrega (segurar não repete)
   if (S.carrying >= stat("capacity")) { if (hintT <= 0) { toast("🎒 Mochila cheia! Leva pra fornalha 🔥", "bad"); hintT = 1.5; } return; }
-  if (!hasGlove() && S.handHp <= 0) { if (hintT <= 0) { toast("🩸 Mão sem vida! Vai no kit do criado-mudo se curar 🩹", "bad"); hintT = 1.5; } return; }
+  if (!hasGlove() && S.handHp <= 0) { if (hintT <= 0 && aimedColumn(stat("reach"))) { toast("🩸 Mão sem vida! Vai no kit do criado-mudo se curar 🩹", "bad"); hintT = 1.5; } return; }   // o aviso só aparece mirando numa faca
   const got = grabKnives(stat("grab"), stat("reach"), true);
   cutHand(got > 0 ? 1 : 0);                      // o corte é por uso da mão, não por faca
-  if (got > 0) { reachTo(lastGrab); shing(0.9 + Math.random() * 0.2); setTimeout(() => pop(`+${fmt(got)} 🔪`), 120); }
+  if (got > 0) { reachTo(lastGrab); shing(0.9 + Math.random() * 0.2); setTimeout(() => pop(`+${fmt(got)} 🔪`), 120); phoneRoll(); }
   else if (hintT <= 0 && pmode === "bed") { toast("Nenhuma faca no alcance — mira numa faca e chega mais perto", ""); hintT = 1.5; }
 }
 
@@ -1184,7 +1291,7 @@ function foundRare(t) {
 function grabKnives(n, reach, manual = false) {
   let got = 0;
   const cap = stat("capacity");
-  if (pmode !== "bed") return 0;
+  if (pmode !== "bed" || phoneBusy()) return 0;
   while (got < n && S.carrying < cap) {
     const hit = manual ? aimedColumn(reach) : nearestColumn(reach);   // com a mão: só a faca que você mira (nada de pegar as de baixo dos pés)
     if (!hit || !recs[hit.c].length) break;
@@ -1407,6 +1514,7 @@ window.addEventListener("keydown", e => {
   if (e.key.toLowerCase() === "e" && !e.repeat) { grabCd = grabCdNow(); handGrab(); }
   if (e.key === " " && !e.repeat) toggleRope();
   if (TEST && e.key === "1") chatCommand("lentidao");
+  if (TEST && e.key === "3") phoneRing(true);   // teste: faz o telefone tocar
   if (TEST && e.key === "2") spawnCan("teste");   // teste: faz a lata aparecer já   // atalho só no teste
 });
 window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
@@ -1504,7 +1612,12 @@ function updateClimb(dt) {
   // teletransporte gira
   if (l >= 5) teleRing.rotation.y += dt * 2, teleRing.position.y = 1 + Math.sin(performance.now() / 300) * 0.25;
 }
+function jumpOffClimb() {               // pula fora da corda / escada / elevador e cai no chão
+  elev.ride = false; elev.pending = false;
+  player.position.x = BED.w / 2 + (pmode === "elev" ? 4.6 : 3.2); fallV = 0; fallSide = "x"; pmode = "fall";
+}
 function toggleRope() {
+  if (pmode === "rope" || pmode === "elev") { jumpOffClimb(); return; }
   const top = nearRopeTop(), bottom = nearRopeBottom();
   if (S.lv.climb >= 2 && (top || bottom)) { callElevator(bottom); return; }
   if (!top && !bottom) { if (!(S.lv.climb >= 3 && nearBedSide())) jump(); return; }
@@ -1513,7 +1626,7 @@ function toggleRope() {
 }
 function update(dt) {
   if (S.over) return;
-  hintT -= dt; updateHand(dt); updateFalling(dt);
+  hintT -= dt; updateHand(dt); updateFalling(dt); updatePhone(dt);
   // segurar E ou o botão do mouse continua pegando
   grabCd -= dt;
   if ((keys.e || mouseHeld) && grabCd <= 0) { grabCd = grabCdNow(); handGrab(); }
@@ -1521,7 +1634,7 @@ function update(dt) {
   if (keys.w || keys.arrowup) fz += 1; if (keys.s || keys.arrowdown) fz -= 1;
   const cena = gioPhase !== "away";      // na cena final você só assiste
   if (keys.a || keys.arrowleft) fx -= 1; if (keys.d || keys.arrowright) fx += 1;
-  if (cena) { fx = 0; fz = 0; }
+  if (cena || phone.st === "call") { fx = 0; fz = 0; }   // na ligação você fica parado ouvindo
   if (pmode === "rope") {           // na corda: W sobe, S desce
     player.position.y += fz * (S.lv.climb >= 1 ? 10 : 4) * (slowT > 0 ? SLOW_MULT : 1) * dt;
     if (player.position.y >= BED.top + 0.55) { pmode = "bed"; player.position.set(BED.w / 2 - 1.5, BED.top + 0.55, ROPE_Z); }
@@ -1591,7 +1704,7 @@ function update(dt) {
   }
   const promptEl = document.getElementById("prompt");
   const L = S.lv.climb;
-  promptEl.textContent = nearTele() ? "E · teletransporte pra cama 🌀" : pmode === "elev" ? "🛗 Elevador..." : pmode === "jet" ? "🚀 Segura Espaço..." : (L >= 2 && nearRopeBottom()) ? "E · chamar o elevador 🛗" : (L >= 2 && nearRopeTop()) ? "E · descer de elevador 🛗" : (L >= 3 && nearBedSide() && pmode === "floor") ? "Segura ESPAÇO · jetpack 🚀" : nearKit() && !hasGlove() ? (healing ? `🩹 Curando a mão... ${Math.floor(S.handHp / handMax() * 100)}%` : S.handHp < handMax() ? "E · fazer curativo na mão 🩹" : "Kit de curativo") : nearPC() ? "E · usar o PC do Giobozo 🖥️" : nearFurnace() ? (dumping ? `🔥 Despejando... ${fmt(S.carrying)} na mochila` : S.carrying > 0 ? `E · despejar ${fmt(S.carrying)} faca${S.carrying > 1 ? "s" : ""} na fornalha` : "Mochila vazia") : nearRopeTop() ? (L === 1 ? "ESPAÇO · descer pela escada" : "ESPAÇO · descer pela corda de lençol") : nearRopeBottom() ? (L === 1 ? "ESPAÇO · subir pela escada" : "ESPAÇO · subir pela corda") : pmode === "rope" ? "W sobe · S desce" : "";
+  promptEl.textContent = phone.st === "call" ? "📞 Ouvindo a ligação..." : (phone.st === "ring" && nearPhone()) ? "E · atender o telefone 📞" : nearTele() ? "E · teletransporte pra cama 🌀" : pmode === "elev" ? "🛗 Elevador... ESPAÇO · pular fora" : pmode === "rope" ? "W sobe · S desce · ESPAÇO · pular fora 🪂" : pmode === "jet" ? "🚀 Segura Espaço..." : (L >= 2 && nearRopeBottom()) ? "E · chamar o elevador 🛗" : (L >= 2 && nearRopeTop()) ? "E · descer de elevador 🛗" : (L >= 3 && nearBedSide() && pmode === "floor") ? "Segura ESPAÇO · jetpack 🚀" : nearKit() && !hasGlove() ? (healing ? `🩹 Curando a mão... ${Math.floor(S.handHp / handMax() * 100)}%` : S.handHp < handMax() ? "E · fazer curativo na mão 🩹" : "Kit de curativo") : nearPC() ? "E · usar o PC do Giobozo 🖥️" : nearFurnace() ? (dumping ? `🔥 Despejando... ${fmt(S.carrying)} na mochila` : S.carrying > 0 ? `E · despejar ${fmt(S.carrying)} faca${S.carrying > 1 ? "s" : ""} na fornalha` : "Mochila vazia") : nearRopeTop() ? (L === 1 ? "ESPAÇO · descer pela escada" : "ESPAÇO · descer pela corda de lençol") : nearRopeBottom() ? (L === 1 ? "ESPAÇO · subir pela escada" : "ESPAÇO · subir pela corda") : pmode === "rope" ? "W sobe · S desce" : "";
   shake = Math.max(0, shake - dt * 2.5);
   camera.position.set(player.position.x + (Math.random() - 0.5) * shake * 0.3, player.position.y + EYE + (Math.random() - 0.5) * shake * 0.3, player.position.z);
   camera.rotation.x = BABYLON.Scalar.Clamp(camera.rotation.x, -1.3, 1.3);
@@ -1606,7 +1719,7 @@ function update(dt) {
   $("slowTag").classList.toggle("on", slowT > 0);
   if (slowT > 0) $("slowTag").textContent = `🌀 Lento · ${Math.ceil(slowT)}s · ${slowBy}`;
   radiusRing.isVisible = false;
-  if (magnetPulse > 0) { grabAcc += 10 * dt; if (grabAcc >= 1) { const n = Math.floor(grabAcc); grabAcc -= n; grabKnives(n, stat("reach") * 3); } }
+  if (magnetPulse > 0) { grabAcc += 10 * dt; if (grabAcc >= 1) { const n = Math.floor(grabAcc); grabAcc -= n; const g = grabKnives(n, stat("reach") * 3); if (g > 0) phoneContinuous(g / 10); } }
   for (let i = flying.length - 1; i >= 0; i--) {
     const f = flying[i];
     BABYLON.Vector3.TransformCoordinatesToRef(HAND_REST, camera.getWorldMatrix(), tmp);
@@ -1751,7 +1864,7 @@ function showCat() {
   for (const el of document.querySelectorAll("#upgrades .group")) el.style.display = el.dataset.cat === activeCat ? "" : "none";
 }
 function buy(key, def) {
-  if (menu !== "shop") return;
+  if (menu !== "shop" || phoneBusy()) return;
   if (def.step) {                       // subida: só compra o próximo da fila
     if (S.lv.climb !== def.step - 1 || S.bars < def.price) return;
     S.bars -= def.price; S.lv.climb = def.step;
@@ -1774,7 +1887,7 @@ const PERKS = [
 const RARITY_LABEL = { comum: "Comum", raro: "Raro", epico: "Épico", lendario: "Lendário" };
 const STAT_LABEL = { speed: "velocidade", capacity: "mochila", radius: "alcance", melt: "derretimento", yield: "barras por faca" };
 function openPack() {
-  if (menu !== "shop") return;
+  if (menu !== "shop" || phoneBusy()) return;
   const c = packCost(); if (S.bars < c) return;
   S.bars -= c; S.packs++;
   let roll = Math.random() * 100, tier = PERKS[0];
