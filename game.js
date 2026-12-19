@@ -480,13 +480,41 @@ function buildKnife(name, bladeM, handleM, rivetM) {
 }
 // tipos de faca: valor (x), chance, visual. A dourada brilha um pouco no meio da pilha.
 const goldMat = mat("#f5c542", "#5a4106"); goldMat.specularColor = new BABYLON.Color3(1, 0.9, 0.5); goldMat.specularPower = 48;
+const blueMat = mat("#2563eb", "#0b1e4a"), purpleMat = mat("#9333ea", "#2e0a4d"), goldHandleMat = mat("#111114", "#000000");
 const KTYPES = [
   { name: "comum",   mult: 1, chance: 0,      mesh: buildKnife("knife",  steel,   handleMat, rivetMat) },
-  { name: "azul",    mult: 2, chance: 0.04,   mesh: buildKnife("knifeB", steel,   mat("#2563eb", "#0b1e4a"), rivetMat) },
-  { name: "roxa",    mult: 3, chance: 0.01,   mesh: buildKnife("knifeP", steel,   mat("#9333ea", "#2e0a4d"), rivetMat) },
-  { name: "dourada", mult: 5, chance: 0.002,  mesh: buildKnife("knifeG", goldMat, mat("#111114", "#000000"), goldMat) },
+  { name: "azul",    mult: 2, chance: 0.04,   mesh: buildKnife("knifeB", steel,   blueMat, rivetMat) },
+  { name: "roxa",    mult: 3, chance: 0.01,   mesh: buildKnife("knifeP", steel,   purpleMat, rivetMat) },
+  { name: "dourada", mult: 5, chance: 0.002,  mesh: buildKnife("knifeG", goldMat, goldHandleMat, goldMat) },
 ];
-goldMat.emissiveColor = new BABYLON.Color3(0.45, 0.32, 0.05);
+// ---- SKINS DE FACA: o visual da faca fica todo aqui. Pra trocar pela faca final, é só mexer/adicionar uma skin. ----
+// d = cor, e = brilho próprio, s = brilho de reflexo (0 = fosco), sp = dureza do reflexo
+const KNIFE_SKINS = {
+  cores: {   // visual original, colorido
+    steel: { d: "#dfe5ec", e: "#4a525c", s: 1, sp: 64 }, guard: { d: "#7b8591", e: "#2a2f36", s: 0.1 },
+    handle: { d: "#e11d48", e: "#4a0716", s: 0.1 }, rivet: { d: "#f5d37a", e: "#6b5210", s: 0.1 },
+    blue: { d: "#2563eb", e: "#0b1e4a", s: 0.1 }, purple: { d: "#9333ea", e: "#2e0a4d", s: 0.1 },
+    gold: { d: "#f5c542", e: "#735208", s: 1, sp: 48 }, goldHandle: { d: "#111114", e: "#000000", s: 0.1 },
+  },
+  leve: {    // pra live: fosco, tons sóbrios e pouco contraste (o encoder gasta bem menos bitrate)
+    steel: { d: "#8b929b", e: "#2a2e34", s: 0 }, guard: { d: "#646c76", e: "#20242a", s: 0 },
+    handle: { d: "#6a4a50", e: "#1c1216", s: 0 }, rivet: { d: "#7a6a60", e: "#1c1814", s: 0 },
+    blue: { d: "#46689f", e: "#121c32", s: 0 }, purple: { d: "#71509c", e: "#1f1431", s: 0 },
+    gold: { d: "#c2a04a", e: "#3a2e10", s: 0 }, goldHandle: { d: "#2b2b30", e: "#0a0a0c", s: 0 },
+  },
+};
+const KNIFE_MATS = { steel, guard: guardMat, handle: handleMat, rivet: rivetMat, blue: blueMat, purple: purpleMat, gold: goldMat, goldHandle: goldHandleMat };
+let knifeSkin = "";
+function applyKnifeSkin(name) {
+  if (name === knifeSkin || !KNIFE_SKINS[name]) return; knifeSkin = name;
+  for (const [k, m] of Object.entries(KNIFE_MATS)) {
+    const c = KNIFE_SKINS[name][k];
+    m.diffuseColor = BABYLON.Color3.FromHexString(c.d); m.emissiveColor = BABYLON.Color3.FromHexString(c.e);
+    m.specularColor = new BABYLON.Color3(c.s, c.s, c.s); if (c.sp) m.specularPower = c.sp;
+  }
+}
+const SKIN_ATUAL = "leve";            // skin usada por todo mundo, o tempo todo (troque aqui por "cores" ou pela skin final)
+applyKnifeSkin(SKIN_ATUAL);
 const knifeBase = KTYPES[0].mesh;
 const flyBase = knifeBase.clone("fly"); flyBase.isVisible = false;   // facas voando até você
 const flyBases = KTYPES.map((t, i) => { if (i === 0) return flyBase; const f = t.mesh.clone("fly" + i); f.isVisible = false; return f; });
@@ -523,7 +551,7 @@ window.addEventListener("mousemove", e => {
   camera.rotation.x = BABYLON.Scalar.Clamp(camera.rotation.x + e.movementY * SENS(), -1.3, 1.3);
 });
 let mouseHeld = false;
-canvas.addEventListener("mousedown", () => { if (menu) return; mouseHeld = true; grabCd = Math.max(grabCd, GRAB_CD); });
+canvas.addEventListener("mousedown", () => { if (menu) return; mouseHeld = true; grabCd = Math.max(grabCd, grabCdNow()); });
 window.addEventListener("mouseup", () => { mouseHeld = false; });
 function lockMouse() { if (document.pointerLockElement !== canvas) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch {} } }
 canvas.addEventListener("click", () => {
@@ -1101,7 +1129,7 @@ function grabKnives(n, reach, manual = false) {
   const cap = stat("capacity");
   if (pmode !== "bed") return 0;
   while (got < n && S.carrying < cap) {
-    const hit = (manual && aimedColumn(reach)) || nearestColumn(reach);
+    const hit = manual ? aimedColumn(reach) : nearestColumn(reach);   // com a mão: só a faca que você mira (nada de pegar as de baixo dos pés)
     if (!hit || !recs[hit.c].length) break;
     const c = hit.c, list = recs[c];
     // a faca mais de cima na camada mirada
@@ -1167,9 +1195,73 @@ const SLOW_TIME = 10, SLOW_MULT = 0.4;
 let slowT = 0, slowBy = "";
 function chatCommand(cmd, user = "chat") {
   if (S.over) return;
+  if (cmd === "manstre") { canQueue.push(user); return; }
   if (cmd === "lentidao") {
     slowT = SLOW_TIME; slowBy = user;
     toast(`🐢 ${user} resgatou Lentidão — você ficou lento por ${SLOW_TIME}s!`, "chat");
+  }
+}
+// ---------- lata Manstre (boost raro): atravessou, pegou ----------
+const BOOST_TIME = 20, BOOST_MULT = 2;            // 2× velocidade de andar/correr e 2× ritmo de coleta
+let boostT = 0;
+const cans = [], canQueue = [];            // latas no jogo e resgates do chat esperando um lugar livre perto de você
+const grabCdNow = () => GRAB_CD / (boostT > 0 ? BOOST_MULT : 1);
+const canTex = new BABYLON.DynamicTexture("canTex", { width: 512, height: 256 }, scene);
+{ const g = canTex.getContext(); g.fillStyle = "#f6f7f9"; g.fillRect(0, 0, 512, 256);
+  g.fillStyle = "#16e0b4"; g.fillRect(0, 48, 512, 12); g.fillRect(0, 200, 512, 12);
+  for (const x of [128, 384]) { g.fillStyle = "#111318"; g.beginPath(); g.moveTo(x + 16, 66); g.lineTo(x - 28, 140); g.lineTo(x - 2, 140); g.lineTo(x - 18, 194); g.lineTo(x + 30, 116); g.lineTo(x + 4, 116); g.closePath(); g.fill(); }
+  g.fillStyle = "#111318"; g.font = "bold 22px sans-serif"; g.textAlign = "center"; g.fillText("Manstre", 256, 240);
+  canTex.update(); }
+const canMat = new BABYLON.StandardMaterial("canMat", scene); canMat.diffuseTexture = canTex; canMat.emissiveColor = new BABYLON.Color3(0.3, 0.3, 0.32); canMat.specularColor = new BABYLON.Color3(0.6, 0.6, 0.6);
+function makeCan() {
+  const n = new BABYLON.TransformNode("can", scene);
+  const body = BABYLON.MeshBuilder.CreateCylinder("canBody", { diameter: 2.6, height: 6.4, tessellation: 28 }, scene); body.parent = n; body.position.y = 3.2; body.material = canMat;
+  const lid = BABYLON.MeshBuilder.CreateCylinder("canLid", { diameterTop: 2.0, diameterBottom: 2.6, height: 0.6, tessellation: 28 }, scene); lid.parent = n; lid.position.y = 6.7; lid.material = metalMat;
+  for (const m of [body, lid]) m.isPickable = false;
+  n.scaling.setAll(0.19);                      // do tamanho do jogador (~1,2 de altura)
+  return n;
+}
+// ponto onde um jogador consegue chegar: em cima da cama (qualquer lugar) ou no chão livre do quarto.
+// Nunca em cima de móvel (escrivaninha, PC, armário, mesa de cabeceira, fornalha, pés da cama) nem em área bloqueada.
+// A lata nasce na MESMA altura que você: em cima da cama se você está na cama; no chão (inclusive debaixo da cama) se está embaixo.
+function canSpot(x, z, naCama) {
+  if (naCama) {
+    if (!(Math.abs(x) <= BED.w / 2 - 1.5 && x >= -BED.w / 2 + 1.5 && Math.abs(z) <= BED.l / 2 - 1.5)) return null;
+    const cell = cellAt(x, z); if (cell < 0) return null;
+    return Math.max(BED.top, colTop(cell));
+  }
+  if (x < ROOM.x1 + 2 || x > ROOM.x2 - 2 || z < ROOM.z1 + 2 || z > ROOM.z2 - 2) return null;
+  for (const o of solids) if (x > o.x1 - 2 && x < o.x2 + 2 && z > o.z1 - 2 && z < o.z2 + 2) return null;    // móveis e pés da cama (com folga)
+  if (Math.abs(x - FURNACE_POS.x) < 7 && Math.abs(z - FURNACE_POS.z) < 6) return null;                     // fornalha
+  return 0;
+}
+function spawnCan(by) {
+  const naCama = player.position.y > BED.top - 2;
+  for (let t = 0; t < 80; t++) {
+    const a = Math.random() * Math.PI * 2, d = 12 + Math.random() * 20;       // de 12 a 32 de distância de você
+    const x = player.position.x + Math.cos(a) * d, z = player.position.z + Math.sin(a) * d;
+    const y = canSpot(x, z, naCama); if (y === null) continue;
+    const n = makeCan(); n.position.set(x, y, z); n.baseY = y; n.life = 120; cans.push(n);
+    if (by) toast(`🥤 ${by} mandou uma lata de Manstre! Acha ela`, "chat");
+    return true;
+  }
+  return false;
+}
+function collectCan(n) {
+  n.dispose(); cans.splice(cans.indexOf(n), 1); boostT = BOOST_TIME;
+  toast(`🥤 Obrigado pera lata! Manstre: ×${BOOST_MULT} de velocidade e coleta por ${BOOST_TIME}s`, "good");
+  try { hiss(); setTimeout(() => shing(1.8), 120); } catch {}
+}
+function updateEnergy(dt) {
+  if (boostT > 0) { boostT -= dt; if (boostT <= 0) { boostT = 0; toast("🥤 Manstre acabou", ""); } }
+  const bt = $("boostTag"); if (bt) { bt.classList.toggle("on", boostT > 0); if (boostT > 0) bt.textContent = `🥤 Manstre ×${BOOST_MULT} · ${Math.ceil(boostT)}s`; }
+  // resgates do chat esperando: nascem assim que achar um lugar livre (se falhar, tenta de novo no próximo quadro)
+  if (canQueue.length && started && !S.over && spawnCan(canQueue[0])) canQueue.shift();
+  for (let q = cans.length - 1; q >= 0; q--) {
+    const n = cans[q]; n.life -= dt; n.rotation.y += dt * 1.6; n.position.y = n.baseY + 0.12 + Math.sin(performance.now() / 350 + q) * 0.07;
+    const dx = player.position.x - n.position.x, dz = player.position.z - n.position.z, dy = (player.position.y - (player.__jh || 0) - 0.55) - n.baseY;
+    if (Math.hypot(dx, dz) < 1.4 && Math.abs(dy) < 2.2) { collectCan(n); break; }
+    if (n.life <= 0) { n.dispose(); cans.splice(q, 1); toast("🥤 A lata de Manstre sumiu...", ""); }
   }
 }
 let magnetPulse = 0;
@@ -1180,9 +1272,10 @@ window.addEventListener("keydown", e => {
   if (e.key === "Escape") { if (menu === "start") return; if (menu) { closeMenu(false); escClosedAt = performance.now(); } else if (started && !S.over) openMenu("pause"); return; }
   if (menu) return;
   keys[e.key.toLowerCase()] = true;
-  if (e.key.toLowerCase() === "e" && !e.repeat) { grabCd = GRAB_CD; handGrab(); }
+  if (e.key.toLowerCase() === "e" && !e.repeat) { grabCd = grabCdNow(); handGrab(); }
   if (e.key === " " && !e.repeat) toggleRope();
-  if (TEST && e.key === "1") chatCommand("lentidao");   // atalho só no teste
+  if (TEST && e.key === "1") chatCommand("lentidao");
+  if (TEST && e.key === "2") spawnCan("teste");   // teste: faz a lata aparecer já   // atalho só no teste
 });
 window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
 // se o jogo perde o foco (Esc, clique fora, alt-tab), solta todas as teclas pra ele não andar sozinho
@@ -1291,7 +1384,7 @@ function update(dt) {
   hintT -= dt; updateHand(dt); updateFalling(dt);
   // segurar E ou o botão do mouse continua pegando
   grabCd -= dt;
-  if ((keys.e || mouseHeld) && grabCd <= 0) { grabCd = GRAB_CD; handGrab(); }
+  if ((keys.e || mouseHeld) && grabCd <= 0) { grabCd = grabCdNow(); handGrab(); }
   let fx = 0, fz = 0;
   if (keys.w || keys.arrowup) fz += 1; if (keys.s || keys.arrowdown) fz -= 1;
   if (keys.a || keys.arrowleft) fx -= 1; if (keys.d || keys.arrowright) fx += 1;
@@ -1304,7 +1397,7 @@ function update(dt) {
     const right = new BABYLON.Vector3(fwd.z, 0, -fwd.x);
     const dir = fwd.scale(fz).add(right.scale(fx)).normalize();
     const running = keys.shift && fz > 0;           // Shift = corre (só pra frente)
-    player.position.addInPlace(dir.scale(stat("speed") * (running ? RUN_MULT : 1) * (slowT > 0 ? SLOW_MULT : 1) * dt));
+    player.position.addInPlace(dir.scale(stat("speed") * (running ? RUN_MULT : 1) * (slowT > 0 ? SLOW_MULT : 1) * (boostT > 0 ? BOOST_MULT : 1) * dt));
   }
   // corrida: câmera abre um pouquinho pra dar sensação de velocidade
   const wantFov = BASE_FOV * (keys.shift && fz > 0 && pmode !== "rope" ? 1.12 : 1) * (slowT > 0 ? 0.9 : 1);
@@ -1364,8 +1457,10 @@ function update(dt) {
   // sem coleta automática: só o !ajuda do chat puxa facas sozinho por alguns segundos
   magnetPulse = Math.max(0, magnetPulse - dt);
   if (slowT > 0) { slowT -= dt; if (slowT <= 0) { slowT = 0; toast("🐇 Lentidão acabou — velocidade normal", ""); } }
+  updateEnergy(dt);
   // efeito na tela enquanto está lento
   $("slowFx").classList.toggle("on", slowT > 0);
+  $("slowTag").classList.toggle("on", slowT > 0);
   if (slowT > 0) $("slowTag").textContent = `🐢 LENTO · ${Math.ceil(slowT)}s · culpa do ${slowBy}`;
   radiusRing.isVisible = false;
   if (magnetPulse > 0) { grabAcc += 10 * dt; if (grabAcc >= 1) { const n = Math.floor(grabAcc); grabAcc -= n; grabKnives(n, stat("reach") * 3); } }
@@ -1552,10 +1647,9 @@ function renderRewardTag() {
   const el = $("rewardTag"); if (!el) return;
   el.classList.toggle("hidden", !OPT.streamer);
   if (!OPT.streamer) return;
-  const left = CHAT_CD - (performance.now() / 1000 - (chatLast.lentidao || -1e9));
-  const txt = left > 0 ? `🐢 Lentidão em cooldown · ${Math.ceil(left)}s` : "🐢 Lentidão liberada ✅";
-  if (el.textContent !== txt) el.textContent = txt;
-  el.classList.toggle("cd", left > 0);
+  const now = performance.now() / 1000;
+  const linha = (cmd, nome) => { const left = CD_OF[cmd] - (now - (chatLast[cmd] || -1e9)); return left > 0 ? `<div class="cd">${nome} em cooldown · ${Math.ceil(left)}s</div>` : `<div class="ok">${nome} liberada ✅</div>`; };
+  setHtml(el, linha("lentidao", "🐢 Lentidão") + linha("manstre", "🥤 Manstre"));
 }
 // só troca o conteúdo do botão se mudou (trocar toda hora fazia o clique se perder)
 const setHtml = (el, html) => { if (el.__h !== html) { el.innerHTML = html; el.__h = html; } };
@@ -1568,8 +1662,6 @@ function renderHud() {
   $("handFill").style.width = (S.handHp / handMax() * 100) + "%";
   $("handNum").textContent = `${Math.floor(S.handHp)} / ${handMax()}`;
   $("handHud").classList.toggle("low", S.handHp <= handMax() * 0.25);
-  $("nightLabel").textContent = "Uma noite só";
-  $("gioText").textContent = gioPhase === "lying" ? "😴 GIOBOZO DEITOU NUMA CAMA LIMPA" : burst > 0 ? "👣 PUM... PUM... GIOBOZO SE APROXIMANDO" : "Giobozo vindo deitar...";
   $("gioFill").style.width = Math.min(100, gioWalk * 100) + "%";
   $("bedCount").textContent = `Facas na cama: ${fmt(knivesOnBed())} · derretidas: ${Math.floor(S.total).toLocaleString("pt-BR")}`;
   for (const g of Object.values(UPGRADES)) for (const [key, def] of Object.entries(g.items)) {
@@ -1645,8 +1737,10 @@ const saveOpt = () => localStorage.setItem("facas-opcoes", JSON.stringify(OPT));
 // Só estes comandos contam (o resto do chat, inclusive outros comandos com "!", é ignorado).
 const MENSAGEIRO = "https://giobozo-chat.cortesdobrasilraphael.workers.dev/";   // endereço do mensageiro na Cloudflare (pega a chave do chat da Kick)
 // Só recompensas de pontos de canal contam (pelo nome da recompensa na Kick). Mensagem de chat não dispara nada.
-const REWARDS = { "lentidão": "lentidao", "lentidao": "lentidao" };
+const REWARDS = { "lentidão": "lentidao", "lentidao": "lentidao", "manstre": "manstre" };
 const CHAT_CD = 30;      // cooldown da lentidão: 30 s pra testar (versão final: 5–10 min)
+const MANSTRE_CD = 60;   // cooldown da lata Manstre (1 min, ajustável)
+const CD_OF = { lentidao: CHAT_CD, manstre: MANSTRE_CD };
 const chatLast = {};
 let chatWs = null, chatWant = false, chatRetry = 0, chatTimer = null, chatGen = 0;
 function chatShow(txt, cls) {
@@ -1657,7 +1751,7 @@ function rewardRedeemed(user, title) {
   const cmd = REWARDS[String(title || "").trim().toLowerCase()];
   if (!cmd || S.over || !started) return;
   const now = performance.now() / 1000;
-  if (now - (chatLast[cmd] || -1e9) < CHAT_CD) return;
+  if (now - (chatLast[cmd] || -1e9) < CD_OF[cmd]) return;
   chatLast[cmd] = now; chatCommand(cmd, user);
 }
 async function chatConnect() {
