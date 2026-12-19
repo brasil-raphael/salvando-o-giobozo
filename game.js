@@ -214,7 +214,14 @@ function monitorVideo(name, srcs, mat, vScale) {
 }
 monitorVideo("gioVideo", ["tela-giobozo-leve.mp4", "tela-giobozo-leve.webm"], gioScreenMat, 0.9);      // monitor menor: o GIF do Giobozo (1,62:1 numa tela 1,8:1)
 const mainScreenMat = new BABYLON.StandardMaterial("mainScreenMat", scene); mainScreenMat.emissiveColor = new BABYLON.Color3(1, 1, 1); mainScreenMat.specularColor = new BABYLON.Color3(0, 0, 0); mainScreenMat.backFaceCulling = false;
-monitorVideo("mainVideo", ["tela-principal.mp4", "tela-principal.webm"], mainScreenMat, 0.94);          // monitor principal (o grande, da loja): o vídeo novo (16:9 numa tela 1,8:1)
+{ // monitor principal (o grande, da loja): uma lista de vídeos 16:9 (numa tela 1,8:1) que se alternam: quando um acaba, começa o próximo, e depois da lista volta ao primeiro
+  const PLAYLIST = [["tela-principal.mp4", "tela-principal.webm"], ["tela-principal-2.mp4", "tela-principal-2.webm"]];
+  const vt = monitorVideo("mainVideo", PLAYLIST[0], mainScreenMat, 0.94); let idx = 0; vt.video.loop = false;
+  const pick = (pair) => (vt.video.canPlayType("video/mp4") ? pair[0] : pair[1]);
+  vt.video.addEventListener("ended", () => { idx = (idx + 1) % PLAYLIST.length; vt.video.src = pick(PLAYLIST[idx]); vt.video.load(); vt.video.play().catch(() => {}); });
+  vt.video.addEventListener("error", () => { if (vt.video.error && PLAYLIST[idx][1] && vt.video.currentSrc.endsWith(".mp4")) { vt.video.src = PLAYLIST[idx][1]; vt.video.load(); vt.video.play().catch(() => {}); } });
+  window.__mainPlaylist = () => ({ idx, src: vt.video.currentSrc.split("/").pop(), t: vt.video.currentTime, dur: vt.video.duration });
+}
 for (const [oz, w] of [[-16, 26], [12, 30]]) {
   box("monStand", 4, 1, 6, DX + 4, DTOP + 1, DZ + oz, blackMat);
   box("monNeck", 1.2, 6, 1.2, DX + 5, DTOP + 4, DZ + oz, blackMat);
