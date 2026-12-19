@@ -9,10 +9,10 @@ const GOAL = 1_000_000;                        // a montanha inteira
 const BED = { w: 80, l: 116, top: 18 };          // colchão: largura (x), comprimento (z), altura do topo
 const FURNACE_POS = new BABYLON.Vector3(BED.w / 2 + 16, 0, -BED.l / 2 + 10);   // no chão do quarto
 const ROPE_Z = -BED.l / 2 + 24;                // corda de lençol pendurada na lateral da cama
-const ROOM = { x1: -BED.w / 2,          /* cama encostada na parede do armário */ x2: BED.w / 2 + 60, z1: -BED.l / 2 - 115, z2: BED.l / 2 + 5 };
-const GIO_SCALE = 18;                          // Giobozo gigante (~230 de altura; a parede tem 240; você tem 1)
-const DOOR_POS = new BABYLON.Vector3(20, 0, -BED.l / 2 - 105);   // entra pela porta da frente
-const BEDSIDE_POS = new BABYLON.Vector3(0, 0, -BED.l / 2 - 38);  // para no pé da cama, olhando pra você
+const ROOM = { x1: -BED.w / 2,          /* cama encostada na parede do armário */ x2: BED.w / 2 + 134, z1: -BED.l / 2 - 150, z2: BED.l / 2 + 5 };
+const GIO_SCALE = 18;                          // Giobozo gigante (~232 de altura; o teto tem 300; você tem 1)
+const DOOR_POS = new BABYLON.Vector3(84, 0, -BED.l / 2 - 140);   // entra pela porta marrom, longe do guarda-roupa (ele tem ~170 de largura)
+const BEDSIDE_POS = new BABYLON.Vector3(84, 0, -BED.l / 2 - 38);  // para no pé da cama (do lado direito, sem encostar no armário)
 const CELL = 0.75, LAYER = 0.33;               // grade da pilha e altura de cada camada
 const FIM_FACAS = 30;                           // com menos que isso na cama, ela conta como limpa (uma faca perdida não trava o final)
 const GIO_SPEED = 0.04, GIO_STRIDE = 0.07;    // quanto do caminho ele anda por segundo (quando tem pra onde ir) e o tamanho de cada passo
@@ -127,7 +127,7 @@ shadows.usePercentageCloserFiltering = true;
 
 // ---------- quarto do Giobozo (baseado nas fotos) ----------
 const RW = ROOM.x2 - ROOM.x1, RL = ROOM.z2 - ROOM.z1, RCX = (ROOM.x1 + ROOM.x2) / 2, RCZ = (ROOM.z1 + ROOM.z2) / 2;
-const WALL_H = 240;
+const WALL_H = 300;                              // teto mais alto: o Giobozo (232) cabe e o guarda-roupa é maior que ele
 const floor = BABYLON.MeshBuilder.CreateGround("floor", { width: RW + 4, height: RL + 4 }, scene);
 floor.position.set(RCX, 0, RCZ); floor.material = mat("#bdb9b1"); floor.receiveShadows = true;
 const wallMat = mat("#dfe2e7");
@@ -140,8 +140,10 @@ const box = (name, w, h, d, x, y, z, m, cast = true) => {
 };
 // porta branca com maçaneta
 const whiteMat = mat("#f2f2f0"), metalMat = mat("#9aa0a6");
-box("door", 70, 165, 1.5, DOOR_POS.x, 82.5, ROOM.z1 + 0.2, whiteMat, false);
-box("knob", 8, 1.5, 3, DOOR_POS.x - 26, 78, ROOM.z1 + 2, metalMat, false);
+const doorBrown = mat("#6b4423"); doorBrown.specularColor = new BABYLON.Color3(0.08, 0.06, 0.04);
+box("door", 150, 270, 2.5, DOOR_POS.x, 135, ROOM.z1 + 0.3, doorBrown, false);                 // porta marrom, atrás do Giobozo
+box("doorFrame", 160, 278, 1.5, DOOR_POS.x, 139, ROOM.z1 + 0.1, whiteMat, false);
+box("knob", 10, 3, 6, DOOR_POS.x - 62, 130, ROOM.z1 + 4, metalMat, false);
 
 // objetos sólidos no chão (o jogador não atravessa)
 const solids = [];
@@ -161,22 +163,26 @@ const woodTex = new BABYLON.DynamicTexture("woodTex", { width: 256, height: 512 
     g.beginPath(); g.moveTo(x, 0); for (let y = 0; y <= 512; y += 32) g.lineTo(x + Math.sin(y / 60 + i) * 4, y); g.stroke(); }
   woodTex.update(); }
 const wardWood = new BABYLON.StandardMaterial("wardWood", scene); wardWood.diffuseTexture = woodTex; wardWood.specularColor = new BABYLON.Color3(0.1, 0.1, 0.1);
-const WX = ROOM.x1 + 11, WZ = ROOM.z1 + 55, WH = 78, WW = 56;
+// Tudo no armário cresce junto: o modelo original tinha 78 de altura, 56 de largura e 22 de fundo.
+const WH = WALL_H, WW = 130, WD = 36;                     // vai até o teto, bem mais largo e mais fundo
+const WZ = ROOM.z1 + 4 + WW / 2, WX = ROOM.x1 + WD / 2;   // encostado na parede esquerda, no canto da porta
+const SH = WH / 78, SZ = WW / 56, SX = WD / 22;           // quanto cada medida original foi esticada
 box("wardBack", 2, WH, WW, ROOM.x1 + 1, WH / 2, WZ, wardWood);
-box("wardTop", 22, 2, WW, WX, WH, WZ, wardWood);
-box("wardSideA", 22, WH, 2, WX, WH / 2, WZ - WW / 2, wardWood);
-box("wardSideB", 22, WH, 2, WX, WH / 2, WZ + WW / 2, wardWood);
-box("wardDoor", 1.5, WH - 2, WW / 2, WX + 11, WH / 2, WZ - WW / 4, wardWood);          // porta fechada (metade)
-box("wardDrawer1", 20, 7, WW / 2 - 2, WX, 5, WZ + WW / 4, whiteMat);                   // gavetas brancas
-box("wardDrawer2", 20, 7, WW / 2 - 2, WX, 13, WZ + WW / 4, whiteMat);
-box("wardShelf", 20, 1, WW / 2 - 2, WX, 17, WZ + WW / 4, whiteMat, false);
-box("wardRod", 1, 1, WW / 2 - 2, WX, WH - 8, WZ + WW / 4, metalMat, false);
+box("wardTop", WD, 3, WW, WX, WH, WZ, wardWood);
+box("wardSideA", WD, WH, 3, WX, WH / 2, WZ - WW / 2, wardWood);
+box("wardSideB", WD, WH, 3, WX, WH / 2, WZ + WW / 2, wardWood);
+box("wardDoor", 2, WH - 3, WW / 2, ROOM.x1 + WD, WH / 2, WZ - WW / 4, wardWood);       // porta de madeira fechada (metade)
+box("wardHandle", 2.5, 22, 3, ROOM.x1 + WD + 1.5, WH * 0.5, WZ - 6, metalMat, false);
+box("wardDrawer1", WD - 3, 7 * SH, WW / 2 - 3, WX, 5 * SH, WZ + WW / 4, whiteMat);     // gavetas brancas, esticadas junto
+box("wardDrawer2", WD - 3, 7 * SH, WW / 2 - 3, WX, 13 * SH, WZ + WW / 4, whiteMat);
+box("wardShelf", WD - 3, 1.5 * SH, WW / 2 - 3, WX, 17 * SH, WZ + WW / 4, whiteMat, false);
+box("wardRod", 1.5, 1.5, WW / 2 - 3, WX, WH - 8 * SH, WZ + WW / 4, metalMat, false);   // a barra das roupas lá no alto
 const clothes = ["#f4f4f2", "#9a9a9e", "#c0272d", "#f1c40f", "#2e5fa8", "#ffffff", "#15151a", "#2b3a55", "#1f2b44", "#3c5a82", "#20232b"];
 clothes.forEach((c, i) => {
-  const len = 30 + Math.random() * 22, z = WZ + 2 + i * (WW / 2 - 6) / clothes.length;
-  box("cloth", 14, len, 1.6, WX, WH - 9 - len / 2, z, mat(c));
+  const len = (30 + Math.random() * 22) * SH, z = WZ + 2 * SZ + i * (WW / 2 - 6 * SZ) / clothes.length;
+  box("cloth", 14 * SX, len, 1.6 * SZ, WX, WH - 9 * SH - len / 2, z, mat(c));       // roupas penduradas da barra, mais compridas
 });
-solid(ROOM.x1, ROOM.x1 + 22, WZ - WW / 2 - 1, WZ + WW / 2 + 1);
+solid(ROOM.x1, ROOM.x1 + WD, WZ - WW / 2 - 1, WZ + WW / 2 + 1);
 
 // escrivaninha de tampo de vidro preto, parede da direita
 const DX = ROOM.x2 - 13, DZ = 22, DTOP = 25;
@@ -190,13 +196,25 @@ const screenTex = new BABYLON.DynamicTexture("screenTex", { width: 256, height: 
 { const g = screenTex.getContext(); g.fillStyle = "#23202e"; g.fillRect(0, 0, 256, 160); g.fillStyle = "#53fc18"; g.fillRect(8, 8, 40, 10);
   for (let i = 0; i < 14; i++) { g.fillStyle = `rgba(255,255,255,${0.15 + Math.random() * 0.3})`; g.fillRect(8, 26 + i * 9, 60 + Math.random() * 150, 4); } screenTex.update(); }
 const screenMat = new BABYLON.StandardMaterial("screenMat", scene); screenMat.diffuseTexture = screenTex; screenMat.emissiveTexture = screenTex;
+screenMat.backFaceCulling = false;         // as telas ficavam invisíveis de frente (só o preto da moldura aparecia)
 const blackMat = mat("#121216");
+// o monitor menor mostra a imagem do Giobozo (tela-giobozo.webp); se o arquivo for animado, o desenho refaz o quadro a cada instante
+// O GIF do Giobozo (convertido pra vídeo curto em loop, 320 de largura e 12 quadros por segundo, bem leve) vira textura de vídeo: a placa de vídeo troca o quadro sozinha, sem copiar por canvas
+let gioTex = new BABYLON.DynamicTexture("gioTex", { width: 64, height: 36 }, scene);   // reserva (cinza) até o vídeo carregar
+{ const g0 = gioTex.getContext(); g0.fillStyle = "#23202e"; g0.fillRect(0, 0, 64, 36); gioTex.update(); }
+const gioScreenMat = new BABYLON.StandardMaterial("gioScreenMat", scene); gioScreenMat.diffuseTexture = gioTex; gioScreenMat.emissiveTexture = gioTex; gioScreenMat.emissiveColor = new BABYLON.Color3(1, 1, 1); gioScreenMat.specularColor = new BABYLON.Color3(0, 0, 0); gioScreenMat.backFaceCulling = false;
+{ const vt = new BABYLON.VideoTexture("gioVideo", ["tela-giobozo-leve.mp4", "tela-giobozo-leve.webm"], scene, false, false, BABYLON.Texture.TRILINEAR_SAMPLINGMODE, { autoPlay: true, loop: true, muted: true, autoUpdateTexture: true });
+  vt.vScale = 0.9; vt.vOffset = 0.05;                     // o vídeo (1,62:1) é um pouco mais "quadrado" que a tela (1,8:1): corta um pouco de cima e de baixo
+  vt.video.style.cssText = "position:fixed;left:-9999px;top:0;width:8px;height:8px"; document.body.appendChild(vt.video);   // no DOM, o navegador trata como vídeo normal (não segura o quadro)
+  vt.video.playsInline = true; vt.video.setAttribute("playsinline", ""); const go = () => { vt.video.play().catch(() => {}); }; vt.video.addEventListener("canplay", go); go();
+  addEventListener("pointerdown", go, { once: true }); addEventListener("keydown", go, { once: true });
+  gioScreenMat.diffuseTexture = vt; gioScreenMat.emissiveTexture = vt; }
 for (const [oz, w] of [[-16, 26], [12, 30]]) {
   box("monStand", 4, 1, 6, DX + 4, DTOP + 1, DZ + oz, blackMat);
   box("monNeck", 1.2, 6, 1.2, DX + 5, DTOP + 4, DZ + oz, blackMat);
   box("monFrame", 1.2, w * 0.58, w, DX + 4, DTOP + 7 + w * 0.29, DZ + oz, blackMat);
   const s = BABYLON.MeshBuilder.CreatePlane("screen", { width: w - 1.4, height: w * 0.58 - 1.4 }, scene);
-  s.position.set(DX + 3.3, DTOP + 7 + w * 0.29, DZ + oz); s.rotation.y = -Math.PI / 2; s.material = screenMat;
+  s.position.set(DX + 3.3, DTOP + 7 + w * 0.29, DZ + oz); s.rotation.y = -Math.PI / 2; s.material = oz < 0 ? gioScreenMat : screenMat;
 }
 box("keyboard", 6, 0.8, 18, DX - 6, DTOP + 1, DZ + 6, blackMat);
 const keyGlow = mat("#7a1fff", "#5a0fd0"); box("keyGlow", 6.2, 0.2, 18.2, DX - 6, DTOP + 0.6, DZ + 6, keyGlow, false);
@@ -1234,19 +1252,90 @@ const BOOST_TIME = 20, BOOST_MULT = 2;            // 2× velocidade de andar/cor
 let boostT = 0, boostBy = "";
 const cans = [], canQueue = [];            // latas no jogo e resgates do chat esperando um lugar livre perto de você
 const grabCdNow = () => GRAB_CD / (boostT > 0 ? BOOST_MULT : 1);
-const canTex = new BABYLON.DynamicTexture("canTex", { width: 512, height: 256 }, scene);
-{ const g = canTex.getContext(); g.fillStyle = "#f6f7f9"; g.fillRect(0, 0, 512, 256);
-  g.fillStyle = "#16e0b4"; g.fillRect(0, 48, 512, 12); g.fillRect(0, 200, 512, 12);
-  for (const x of [128, 384]) { g.fillStyle = "#111318"; g.beginPath(); g.moveTo(x + 16, 66); g.lineTo(x - 28, 140); g.lineTo(x - 2, 140); g.lineTo(x - 18, 194); g.lineTo(x + 30, 116); g.lineTo(x + 4, 116); g.closePath(); g.fill(); }
-  g.fillStyle = "#111318"; g.font = "bold 22px sans-serif"; g.textAlign = "center"; g.fillText("Manstre", 256, 240);
-  canTex.update(); }
-const canMat = new BABYLON.StandardMaterial("canMat", scene); canMat.diffuseTexture = canTex; canMat.emissiveColor = new BABYLON.Color3(0.3, 0.3, 0.32); canMat.specularColor = new BABYLON.Color3(0.6, 0.6, 0.6);
+// A lata é um modelo 3D feito a partir da referência (lata prateada "Manstre Energy Ultra"): o rótulo é desenhado em volta dos 360°,
+// com prata escovada, linhas onduladas, gotas de condensação, os textos, o rosto na frente e a tabela nutricional atrás.
+// Só o rosto vem recortado da referência (lata.webp); todo o resto é desenhado aqui.
+const CAN_TOP_PX = 170;                     // margem de cima da textura (ombro da lata); o corpo reto usa os 1024 px seguintes
+const canTex = new BABYLON.DynamicTexture("canTex", { width: 2048, height: 1280 }, scene);   // 1024 de corpo + o ombro em cima e a curva do fundo embaixo
+const canBump = new BABYLON.DynamicTexture("canBump", { width: 1024, height: 512 }, scene);
+function drawCanWrap(faceImg) {
+  const g = canTex.getContext(), TW = 2048, TH = 1024, TOP = CAN_TOP_PX; g.setTransform(-1, 0, 0, 1, TW, 0);   // desenhado espelhado: o cilindro desvira
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // prata escovada
+  g.fillStyle = "#cdd0d4"; g.fillRect(0, 0, TW, 1280);
+  for (let k = 0; k < 2600; k++) { g.strokeStyle = rnd() < 0.5 ? "rgba(255,255,255,0.07)" : "rgba(60,66,74,0.05)"; g.lineWidth = 1 + rnd() * 2; const x = rnd() * TW; g.beginPath(); g.moveTo(x, 0); g.lineTo(x + (rnd() - 0.5) * 6, 1280); g.stroke(); }
+  g.translate(0, TOP);                                  // daqui pra baixo, y 0..1024 = corpo reto da lata (o rótulo continua pelo ombro e pela curva do fundo)
+  // linhas onduladas brancas (o desenho em "raios" do fundo da lata)
+  g.lineCap = "round";
+  for (let k = 0; k < 9; k++) { const x0 = (k + 0.5) * TW / 9, amp = 40 + rnd() * 40, ph = rnd() * 6; g.strokeStyle = "rgba(255,255,255,0.55)"; g.lineWidth = 5 + rnd() * 4; g.beginPath(); for (let y = -TOP; y <= 1280 - TOP; y += 12) { const x = x0 + Math.sin(y / 120 + ph) * amp; y === -TOP ? g.moveTo(x, y) : g.lineTo(x, y); } g.stroke(); }
+  // textos (frente = x 512, costas = x 1536)
+  const bolt = (cx, cy, k) => { g.fillStyle = "#19c6dc"; g.beginPath(); g.moveTo(cx + 12 * k, cy - 34 * k); g.lineTo(cx - 20 * k, cy + 4 * k); g.lineTo(cx - 2 * k, cy + 4 * k); g.lineTo(cx - 12 * k, cy + 34 * k); g.lineTo(cx + 20 * k, cy - 6 * k); g.lineTo(cx + 2 * k, cy - 6 * k); g.closePath(); g.fill(); };
+  const spaced = (txt, cx, y, sp) => { let w = 0; for (const ch of txt) w += g.measureText(ch).width + sp; let x = cx - (w - sp) / 2; g.textAlign = "left"; for (const ch of txt) { g.fillText(ch, x, y); x += g.measureText(ch).width + sp; } };
+  g.textBaseline = "middle";
+  for (const cx of [512, 1536]) {
+    g.fillStyle = "#15171b"; g.font = "italic 34px Georgia, serif";
+    g.textAlign = "right"; g.fillText("TAURINA", cx - 32, 78); g.textAlign = "left"; g.fillText("GUARANÁ", cx + 32, 78); bolt(cx, 78, 0.85);
+  }
+  // frente: MANSTRE ENERGY ULTRA
+  g.fillStyle = "#101216"; g.font = "bold 108px 'Trebuchet MS', Impact, sans-serif"; spaced("MANSTRE", 512, 735, 4);
+  g.fillStyle = "#1ec7d0"; g.font = "bold 46px 'Trebuchet MS', sans-serif"; spaced("ENERGY", 512, 815, 22);
+  g.fillStyle = "#101216"; g.font = "bold 54px 'Trebuchet MS', sans-serif"; spaced("ULTRA", 512, 880, 14);
+  g.font = "13px sans-serif"; g.fillStyle = "#2a2d33"; g.textAlign = "left"; g.fillText("473 mL", 512 - 215, 960); g.textAlign = "right"; g.fillText("473 mL", 512 + 215, 960);
+  g.textAlign = "center"; g.font = "11px sans-serif"; g.fillText("COMPOSTO LÍQUIDO PRONTO PARA CONSUMO À BASE DE TAURINA,", 512, 950); g.fillText("CAFEÍNA, GUARANÁ, GLUCURONOLACTONA E SUPLEMENTOS ALIMENTARES.", 512, 966);
+  // costas: textinhos miúdos e tabela nutricional
+  const bx = 1536; g.fillStyle = "#1b1d21"; g.textAlign = "left";
+  const lorem = ["COMPOSTO LÍQUIDO PRONTO PARA CONSUMO À BASE DE TAURINA, CAFEÍNA, GUARANÁ,", "GLUCURONOLACTONA E SUPLEMENTOS ALIMENTARES. NÃO CONTÉM GLÚTEN.", "CONSUMA COM MODERAÇÃO. NÃO RECOMENDADO PARA CRIANÇAS, GESTANTES E LACTANTES.", "NÃO MISTURE COM ÁLCOOL. AGITE ANTES DE ABRIR. LATA PRESSURIZADA.", "SERVIR GELADO. RECICLE A LATA. MANTER LONGE DO FOGO E DE FACAS.", "CONTÉM: AÇÚCARES, VITAMINAS DO COMPLEXO B (B3, B5, B6, B12) E SORTE."];
+  g.font = "14px sans-serif"; lorem.forEach((t, k) => g.fillText(t, bx - 300, 150 + k * 22));
+  const tx = bx - 190, ty = 310, tw = 380, th = 520, rows = [["INFORMAÇÃO NUTRICIONAL", ""], ["Porção de 250 mL (1 copo)", ""], ["Valor energético", "112 kcal"], ["Carboidratos", "28 g"], ["  Açúcares totais", "27 g"], ["Proteínas", "0 g"], ["Gorduras totais", "0 g"], ["Sódio", "200 mg"], ["Taurina", "1000 mg"], ["Cafeína", "80 mg"], ["Guaraná", "50 mg"], ["Vitamina B6", "2 mg"], ["Vitamina B12", "2 µg"], ["Facas", "0 (ainda)"]];
+  g.fillStyle = "#f4f4f2"; g.fillRect(tx, ty, tw, th); g.strokeStyle = "#1b1d21"; g.lineWidth = 4; g.strokeRect(tx, ty, tw, th);
+  const rh = th / rows.length;
+  rows.forEach(([a, b], k) => { const y = ty + k * rh + rh / 2; g.fillStyle = "#1b1d21"; g.font = (k === 0 ? "bold 22px" : "19px") + " sans-serif"; g.textAlign = "left"; g.fillText(a, tx + 12, y); g.textAlign = "right"; g.fillText(b, tx + tw - 12, y); if (k > 0) { g.lineWidth = k === 1 ? 6 : 1.5; g.beginPath(); g.moveTo(tx, ty + k * rh); g.lineTo(tx + tw, ty + k * rh); g.stroke(); } });
+  g.font = "12px sans-serif"; g.textAlign = "left"; g.fillStyle = "#1b1d21"; g.fillText("Valores diários de referência com base em uma dieta de 2.000 kcal. Brincadeira de stream.", bx - 300, ty + th + 34); g.fillText("Fabricado por Manstre Energy Ltda · Lote 0001 · Val.: 12 meses · Indústria brasileira.", bx - 300, ty + th + 56);
+  // rosto da referência, recortado com borda suave e encaixado na curva da lata
+  if (faceImg) {
+    const fw = 420, fh = 500, oc = document.createElement("canvas"); oc.width = fw; oc.height = fh; const o = oc.getContext("2d");
+    const W0 = faceImg.naturalWidth, H0 = faceImg.naturalHeight;
+    o.drawImage(faceImg, W0 * 0.176, H0 * 0.184, W0 * 0.605, H0 * 0.408, 0, 0, fw, fh);
+    o.globalCompositeOperation = "destination-in"; const m = o.createRadialGradient(fw / 2, fh / 2, fh * 0.28, fw / 2, fh / 2, fh * 0.5); m.addColorStop(0, "rgba(0,0,0,1)"); m.addColorStop(1, "rgba(0,0,0,0)"); o.fillStyle = m; o.fillRect(0, 0, fw, fh);
+    g.drawImage(oc, 512 - fw / 2, 110, fw, fh);
+  }
+  // gotas de condensação por cima de tudo
+  for (let k = 0; k < 260; k++) { const x = rnd() * TW, y = -TOP + 20 + rnd() * 1240, r = 3 + rnd() * rnd() * 11; const d = g.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r); d.addColorStop(0, "rgba(255,255,255,0.95)"); d.addColorStop(0.6, "rgba(215,220,226,0.35)"); d.addColorStop(1, "rgba(70,78,90,0.45)"); g.fillStyle = d; g.beginPath(); g.arc(x, y, r, 0, 2 * Math.PI); g.fill(); }
+  canTex.update();
+  // relevo: as gotas ficam levemente em alto-relevo
+  const b = canBump.getContext(); b.fillStyle = "#808080"; b.fillRect(0, 0, 1024, 512); seed = 7;
+  for (let k = 0; k < 220; k++) { const x = rnd() * 1024, y = rnd() * 512, r = 2 + rnd() * rnd() * 6; const d = b.createRadialGradient(x, y, 0, x, y, r); d.addColorStop(0, "#fff"); d.addColorStop(1, "#808080"); b.fillStyle = d; b.beginPath(); b.arc(x, y, r, 0, 2 * Math.PI); b.fill(); }
+  canBump.update();
+}
+drawCanWrap(null);
+{ const img = new Image(); img.onload = () => drawCanWrap(img); img.src = "lata.webp"; }
+const canMat = new BABYLON.StandardMaterial("canMat", scene); canMat.diffuseTexture = canTex; canMat.bumpTexture = canBump; canMat.bumpTexture.level = 0.35; canMat.emissiveColor = new BABYLON.Color3(0.12, 0.12, 0.13); canMat.specularColor = new BABYLON.Color3(0.85, 0.85, 0.85); canMat.specularPower = 48;
+const canMetal = new BABYLON.StandardMaterial("canMetal", scene); canMetal.diffuseColor = new BABYLON.Color3(0.62, 0.64, 0.67); canMetal.emissiveColor = new BABYLON.Color3(0.1, 0.1, 0.11); canMetal.specularColor = new BABYLON.Color3(0.95, 0.95, 0.95); canMetal.specularPower = 64;
+// UV da parte impressa: em volta = ângulo (igual ao cilindro de antes), na altura = posição real, então o corpo reto usa os 1024 px do meio
+// e o ombro/fundo usam as margens de cima e de baixo da textura
+function canWrapUV(m) {
+  const pos = m.getVerticesData(BABYLON.VertexBuffer.PositionKind), uv = m.getVerticesData(BABYLON.VertexBuffer.UVKind), out = new Float32Array(uv.length);
+  // descobre qual componente do UV original gira em volta da lata (o que muda entre vértices de mesma altura)
+  let du = 0, dv = 0; for (let k = 1; k < pos.length / 3; k++) if (Math.abs(pos[k * 3 + 1] - pos[1]) < 1e-4) { du += Math.abs(uv[k * 2] - uv[0]); dv += Math.abs(uv[k * 2 + 1] - uv[1]); }
+  const around = du > dv ? 0 : 1;
+  for (let k = 0; k < pos.length / 3; k++) {
+    const y = pos[k * 3 + 1], px = CAN_TOP_PX + (5.4 - y) / 4.8 * 1024;
+    out[k * 2] = 1 - uv[k * 2 + around]; out[k * 2 + 1] = 1 - px / 1280;
+  }
+  m.setVerticesData(BABYLON.VertexBuffer.UVKind, out);
+}
 function makeCan() {
+  // lata de alumínio de 473 mL: fundo côncavo com borda, corpo reto impresso, ombro que afina, gargalo, aro, tampa afundada e abre-lata
   const n = new BABYLON.TransformNode("can", scene);
-  const body = BABYLON.MeshBuilder.CreateCylinder("canBody", { diameter: 2.6, height: 6.4, tessellation: 28 }, scene); body.parent = n; body.position.y = 3.2; body.material = canMat;
-  const lid = BABYLON.MeshBuilder.CreateCylinder("canLid", { diameterTop: 2.0, diameterBottom: 2.6, height: 0.6, tessellation: 28 }, scene); lid.parent = n; lid.position.y = 6.7; lid.material = metalMat;
-  for (const m of [body, lid]) m.isPickable = false;
-  n.scaling.setAll(0.19);                      // do tamanho do jogador (~1,2 de altura)
+  const lathe = (name, pts) => { const m = BABYLON.MeshBuilder.CreateLathe(name, { shape: pts.map(([r, y]) => new BABYLON.Vector3(r, y, 0)), tessellation: 40, sideOrientation: BABYLON.Mesh.DOUBLESIDE }, scene); m.parent = n; m.material = canMetal; m.isPickable = false; return m; };
+  // parte impressa: da curva do fundo até o gargalo, numa peça só (o rótulo cobre a altura toda)
+  const body = lathe("canBody", [[1.36, 0.16], [1.46, 0.38], [1.5, 0.6], [1.5, 5.4], [1.46, 5.62], [1.32, 5.9], [1.16, 6.1]]); body.material = canMat;
+  canWrapUV(body);
+  lathe("canBottom", [[0, 0.25], [1.0, 0.25], [1.1, 0.0], [1.3, 0.04], [1.36, 0.16]]);
+  lathe("canTop", [[1.16, 6.1], [1.1, 6.28], [1.2, 6.33], [1.2, 6.42], [1.02, 6.42], [1.0, 6.2], [0.0, 6.2]]);
+  const tab = BABYLON.MeshBuilder.CreateBox("canTab", { width: 1.0, height: 0.07, depth: 0.6 }, scene); tab.parent = n; tab.position.set(0.05, 6.27, 0); tab.material = canMetal; tab.isPickable = false;
+  const ring = BABYLON.MeshBuilder.CreateTorus("canRing", { diameter: 0.5, thickness: 0.1, tessellation: 18 }, scene); ring.parent = n; ring.position.set(0.36, 6.3, 0); ring.material = canMetal; ring.isPickable = false;
+  n.scaling.setAll(0.18);                      // do tamanho do jogador (~1,2 de altura)
   return n;
 }
 // ponto onde um jogador consegue chegar: em cima da cama (qualquer lugar) ou no chão livre do quarto.
@@ -1270,19 +1359,21 @@ function spawnCan(by) {
     const x = player.position.x + Math.cos(a) * d, z = player.position.z + Math.sin(a) * d;
     const y = canSpot(x, z, naCama); if (y === null) continue;
     const n = makeCan(); n.position.set(x, y, z); n.baseY = y; n.life = 120; n.by = by || ""; cans.push(n);
-    if (by) toast(`🥤 ${by} mandou uma lata de Manstre! Acha ela`, "chat");
+    if (by) toast(`🥤 ${by} abriu lata Manstre`, "chat");
     return true;
   }
   return false;
 }
+const canSound = new Audio("giobozo-make-some-noise.mp3"); canSound.preload = "auto"; canSound.volume = 0.9;   // "Giobozo, make some noise": toca toda vez que pega uma lata
 function collectCan(n) {
   n.dispose(); cans.splice(cans.indexOf(n), 1); boostT = BOOST_TIME; boostBy = n.by || "";
   toast(`${n.by ? n.by + " " : ""}brigado pera lata 🤝🍐🥤`, "good");     // texto exato pedido: "fulano brigado pera lata 🤝🍐🥤"
   try { hiss(); setTimeout(() => shing(1.8), 120); } catch {}
+  try { canSound.currentTime = 0; canSound.play().catch(() => {}); } catch {}
 }
 function updateEnergy(dt) {
   if (boostT > 0) { boostT -= dt; if (boostT <= 0) { boostT = 0; toast("🥤 Manstre acabou", ""); } }
-  const bt = $("boostTag"); if (bt) { bt.classList.toggle("on", boostT > 0); if (boostT > 0) bt.textContent = `🥤 Manstre ×${BOOST_MULT} · ${Math.ceil(boostT)}s${boostBy ? " · valeu, " + boostBy : ""}`; }
+  const bt = $("boostTag"); if (bt) { bt.classList.toggle("on", boostT > 0); if (boostT > 0) bt.textContent = `⚡ Velocidade ${BOOST_MULT}x · ${Math.ceil(boostT)}s${boostBy ? " · " + boostBy : ""}`; }
   // resgates do chat esperando: nascem assim que achar um lugar livre (se falhar, tenta de novo no próximo quadro)
   if (canQueue.length && started && !S.over && spawnCan(canQueue[0])) canQueue.shift();
   for (let q = cans.length - 1; q >= 0; q--) {
@@ -1500,7 +1591,7 @@ function update(dt) {
   // efeito na tela enquanto está lento
   $("slowFx").classList.toggle("on", slowT > 0);
   $("slowTag").classList.toggle("on", slowT > 0);
-  if (slowT > 0) $("slowTag").textContent = `🐢 Lento · ${Math.ceil(slowT)}s · culpa do ${slowBy}`;
+  if (slowT > 0) $("slowTag").textContent = `🌀 Lento · ${Math.ceil(slowT)}s · ${slowBy}`;
   radiusRing.isVisible = false;
   if (magnetPulse > 0) { grabAcc += 10 * dt; if (grabAcc >= 1) { const n = Math.floor(grabAcc); grabAcc -= n; grabKnives(n, stat("reach") * 3); } }
   for (let i = flying.length - 1; i >= 0; i--) {
