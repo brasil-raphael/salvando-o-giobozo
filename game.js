@@ -10,11 +10,12 @@ const BED = { w: 80, l: 116, top: 18 };          // colchão: largura (x), compr
 const FURNACE_POS = new BABYLON.Vector3(BED.w / 2 + 16, 0, -BED.l / 2 + 10);   // no chão do quarto
 const ROPE_Z = -BED.l / 2 + 24;                // corda de lençol pendurada na lateral da cama
 const ROOM = { x1: -BED.w / 2,          /* cama encostada na parede do armário */ x2: BED.w / 2 + 60, z1: -BED.l / 2 - 115, z2: BED.l / 2 + 5 };
-const GIO_SCALE = 13;                          // Giobozo Godzilla (~165 de altura; você tem 1)
+const GIO_SCALE = 18;                          // Giobozo gigante (~230 de altura; a parede tem 240; você tem 1)
 const DOOR_POS = new BABYLON.Vector3(20, 0, -BED.l / 2 - 105);   // entra pela porta da frente
 const BEDSIDE_POS = new BABYLON.Vector3(0, 0, -BED.l / 2 - 38);  // para no pé da cama, olhando pra você
 const CELL = 0.75, LAYER = 0.33;               // grade da pilha e altura de cada camada
-const STOMP_EVERY = 22;                        // a cada ~X segundos ele dá uns passos (PUM PUM PUM)
+const FIM_FACAS = 30;                           // com menos que isso na cama, ela conta como limpa (uma faca perdida não trava o final)
+const GIO_SPEED = 0.04, GIO_STRIDE = 0.07;    // quanto do caminho ele anda por segundo (quando tem pra onde ir) e o tamanho de cada passo
 
 // ---------- estado ----------
 // loja do PC: separada por categorias (Pá, Ímã e Aspirador ainda são ideias, aparecem trancadas)
@@ -440,6 +441,7 @@ const arc = []; for (let k = 0; k <= 20; k++) { const t = Math.PI * k / 20; arc.
 part(BABYLON.MeshBuilder.CreateTube("headband", { path: arc, radius: 0.2, tessellation: 8 }, scene), 0, 0, 0, pink);
 for (const s of [-1, 1]) part(BABYLON.MeshBuilder.CreateCylinder("earcup", { diameter: 1.5, height: 0.7 }, scene), s * 1.75, 11.6, 0, pink).rotation.z = Math.PI / 2;
 gio.position.copyFrom(DOOR_POS); gio.scaling.setAll(GIO_SCALE);
+const belly = new BABYLON.TransformNode("belly", scene); belly.parent = gio; belly.position.set(0, 5.8, 2.0);   // ponto da barriga (pra cena final)
 
 // sombra do Giobozo chegando: mancha escura comprida à frente dele, e o quarto escurece quando ele está perto
 const gioShadowMat = mat("#000000"); gioShadowMat.alpha = 0.5; gioShadowMat.disableLighting = true;
@@ -448,11 +450,12 @@ gioShadow.rotation.x = Math.PI / 2; gioShadow.material = gioShadowMat;
 const BASE_HEMI = 0.75, BASE_SUN = 0.6;
 function updateGioShadow() {
   const dir = BEDSIDE_POS.subtract(DOOR_POS); dir.y = 0; dir.normalize();
-  const len = 30 + gioWalk * 40;
+  const len = 45 + gioWalk * 95;                                   // a sombra vai esticando pela cama conforme ele chega
   gioShadow.position.set(gio.position.x + dir.x * len * 0.7, 0.12, gio.position.z + dir.z * len * 0.7);
   gioShadow.rotation.y = Math.atan2(dir.x, dir.z);
-  gioShadow.scaling.set(32, len, 1);   // depois do rotation.x, o eixo y do disco vira o comprimento no chão
-  const dark = 1 - 0.4 * gioWalk;
+  gioShadow.scaling.set(46, len, 1);   // depois do rotation.x, o eixo y do disco vira o comprimento no chão
+  gioShadowMat.alpha = 0.4 + 0.3 * gioWalk;                         // e vai ficando mais escura
+  const dark = 1 - 0.5 * gioWalk;
   hemi.intensity = BASE_HEMI * dark; sun.intensity = BASE_SUN * dark;
 }
 
@@ -826,7 +829,7 @@ function hiss() {   // "tsss" baixinho quando uma faca vira barra
 
 // ---------- jogo ----------
 let gioPhase = "away";
-let phaseT = 0, stepT = 0, shake = 0, gioWalk = 0, burst = 0, nextBurst = 6, grabAcc = 0;
+let phaseT = 0, stepT = 0, shake = 0, gioWalk = 0, gioStepAcc = 0, grabAcc = 0;
 const keys = {};
 const RUN_MULT = 1.7;
 let BASE_FOV = 0;
@@ -1200,7 +1203,9 @@ function endGame(won) {
   S.over = true;
   if (engine.isPointerLock) engine.exitPointerlock();
   const el = document.createElement("div"); el.id = "endScreen";
-  el.innerHTML = won
+  el.innerHTML = won === "twist"
+    ? `<h1>🔪 ...ESQUECERAM UMA FACA</h1><p>Você limpou a cama inteira. O Giobozo deitou feliz da vida,<br>mas ficou uma faca esquecida bem na barriga dele.</p><button>Jogar de novo</button>`
+    : won
     ? `<h1>😴 O GIOBOZO DORMIU EM PAZ</h1><p>Você derreteu 1 milhão de facas a tempo. Lenda.</p><button>Jogar de novo</button>`
     : `<h1>🩸 AAAAAI!</h1><p>O Giobozo deitou em ${fmt(knivesOnBed())} facas.<br>Você derreteu ${Math.floor(S.total).toLocaleString("pt-BR")} de 1.000.000.</p><p><small>Os bônus das Caixas Perdidas ficam com você.</small></p><button>Tentar de novo</button>`;
   el.querySelector("button").onclick = newRun;
@@ -1226,7 +1231,7 @@ function chatCommand(cmd, user = "chat") {
 }
 // ---------- lata Manstre (boost raro): atravessou, pegou ----------
 const BOOST_TIME = 20, BOOST_MULT = 2;            // 2× velocidade de andar/correr e 2× ritmo de coleta
-let boostT = 0;
+let boostT = 0, boostBy = "";
 const cans = [], canQueue = [];            // latas no jogo e resgates do chat esperando um lugar livre perto de você
 const grabCdNow = () => GRAB_CD / (boostT > 0 ? BOOST_MULT : 1);
 const canTex = new BABYLON.DynamicTexture("canTex", { width: 512, height: 256 }, scene);
@@ -1264,20 +1269,20 @@ function spawnCan(by) {
     const a = Math.random() * Math.PI * 2, d = 12 + Math.random() * 20;       // de 12 a 32 de distância de você
     const x = player.position.x + Math.cos(a) * d, z = player.position.z + Math.sin(a) * d;
     const y = canSpot(x, z, naCama); if (y === null) continue;
-    const n = makeCan(); n.position.set(x, y, z); n.baseY = y; n.life = 120; cans.push(n);
+    const n = makeCan(); n.position.set(x, y, z); n.baseY = y; n.life = 120; n.by = by || ""; cans.push(n);
     if (by) toast(`🥤 ${by} mandou uma lata de Manstre! Acha ela`, "chat");
     return true;
   }
   return false;
 }
 function collectCan(n) {
-  n.dispose(); cans.splice(cans.indexOf(n), 1); boostT = BOOST_TIME;
-  toast(`🥤 Obrigado pera lata! Manstre: ×${BOOST_MULT} de velocidade e coleta por ${BOOST_TIME}s`, "good");
+  n.dispose(); cans.splice(cans.indexOf(n), 1); boostT = BOOST_TIME; boostBy = n.by || "";
+  toast(`${n.by ? n.by + " " : ""}brigado pera lata 🤝🍐🥤`, "good");     // texto exato pedido: "fulano brigado pera lata 🤝🍐🥤"
   try { hiss(); setTimeout(() => shing(1.8), 120); } catch {}
 }
 function updateEnergy(dt) {
   if (boostT > 0) { boostT -= dt; if (boostT <= 0) { boostT = 0; toast("🥤 Manstre acabou", ""); } }
-  const bt = $("boostTag"); if (bt) { bt.classList.toggle("on", boostT > 0); if (boostT > 0) bt.textContent = `🥤 Manstre ×${BOOST_MULT} · ${Math.ceil(boostT)}s`; }
+  const bt = $("boostTag"); if (bt) { bt.classList.toggle("on", boostT > 0); if (boostT > 0) bt.textContent = `🥤 Manstre ×${BOOST_MULT} · ${Math.ceil(boostT)}s${boostBy ? " · valeu, " + boostBy : ""}`; }
   // resgates do chat esperando: nascem assim que achar um lugar livre (se falhar, tenta de novo no próximo quadro)
   if (canQueue.length && started && !S.over && spawnCan(canQueue[0])) canQueue.shift();
   for (let q = cans.length - 1; q >= 0; q--) {
@@ -1410,7 +1415,9 @@ function update(dt) {
   if ((keys.e || mouseHeld) && grabCd <= 0) { grabCd = grabCdNow(); handGrab(); }
   let fx = 0, fz = 0;
   if (keys.w || keys.arrowup) fz += 1; if (keys.s || keys.arrowdown) fz -= 1;
+  const cena = gioPhase !== "away";      // na cena final você só assiste
   if (keys.a || keys.arrowleft) fx -= 1; if (keys.d || keys.arrowright) fx += 1;
+  if (cena) { fx = 0; fz = 0; }
   if (pmode === "rope") {           // na corda: W sobe, S desce
     player.position.y += fz * (S.lv.climb >= 1 ? 10 : 4) * (slowT > 0 ? SLOW_MULT : 1) * dt;
     if (player.position.y >= BED.top + 0.55) { pmode = "bed"; player.position.set(BED.w / 2 - 1.5, BED.top + 0.55, ROPE_Z); }
@@ -1493,7 +1500,7 @@ function update(dt) {
   // efeito na tela enquanto está lento
   $("slowFx").classList.toggle("on", slowT > 0);
   $("slowTag").classList.toggle("on", slowT > 0);
-  if (slowT > 0) $("slowTag").textContent = `🐢 LENTO · ${Math.ceil(slowT)}s · culpa do ${slowBy}`;
+  if (slowT > 0) $("slowTag").textContent = `🐢 Lento · ${Math.ceil(slowT)}s · culpa do ${slowBy}`;
   radiusRing.isVisible = false;
   if (magnetPulse > 0) { grabAcc += 10 * dt; if (grabAcc >= 1) { const n = Math.floor(grabAcc); grabAcc -= n; grabKnives(n, stat("reach") * 3); } }
   for (let i = flying.length - 1; i >= 0; i--) {
@@ -1526,32 +1533,58 @@ function update(dt) {
     ? new BABYLON.Color3(1, 0.3 + Math.sin(performance.now() / 120) * 0.15, 0.05)
     : new BABYLON.Color3(0.35, 0.12, 0.05);
 
-  // Giobozo: vem chegando conforme o progresso, mas só deita quando a cama estiver limpa (1 milhão)
+  // Giobozo: anda DE VERDADE conforme a cama esvazia. Parado quando você não limpa nada (sem passo fantasma).
+  // Com a cama 100% vazia ele chega, deita, e aí vem a faca que esqueceram.
   S.elapsed += dt;
-  if (gioPhase !== "lying") {
-    const target = Math.pow(Math.min(1, S.total / GOAL), 0.6);
-    gioWalk += (target - gioWalk) * Math.min(1, dt * (burst > 0 ? 0.8 : 0.05));
+  const cleared = bedReady ? BABYLON.Scalar.Clamp(1 - knivesOnBed() / GOAL, 0, 1) : 0;
+  const fim = bedReady && knivesOnBed() < FIM_FACAS;        // "cama limpa": sobrando uma faca perdida num canto ainda conta
+  if (gioPhase === "away") {
+    const target = fim ? 1 : Math.min(cleared, 0.985);                 // só chega no pé da cama quando ela está 100% limpa
+    const mv = Math.max(0, Math.min(target - gioWalk, GIO_SPEED * dt));         // só anda se tem pra onde ir
+    gioWalk += mv; gioStepAcc += mv;
+    if (gioStepAcc >= GIO_STRIDE) {                                             // um passo a cada trecho andado
+      gioStepAcc -= GIO_STRIDE; stepT = 0.9;
+      const near = 1 - BABYLON.Scalar.Clamp(BABYLON.Vector3.Distance(gio.position, player.position) / 260, 0, 1);
+      stomp(0.12 + near * 0.88); shake = Math.max(shake, 0.25 + near * 1.8);
+    }
     BABYLON.Vector3.LerpToRef(DOOR_POS, BEDSIDE_POS, gioWalk, gio.position);
     gio.rotation.set(0, Math.atan2(BEDSIDE_POS.x - DOOR_POS.x, BEDSIDE_POS.z - DOOR_POS.z), 0);
+    if (stepT > 0) { stepT -= dt; gio.position.y = Math.max(0, Math.sin((stepT / 0.9) * Math.PI)) * 2; }
     updateGioShadow();
-    if ((nextBurst -= dt) <= 0) { nextBurst = STOMP_EVERY * (0.6 + Math.random() * 0.8); burst = 3 + Math.floor(Math.random() * 3); stepT = 0; }
-    if (burst > 0) {
-      stepT -= dt;
-      if (stepT <= 0) {
-        stepT = 0.9; burst--;
-        const near = 1 - BABYLON.Scalar.Clamp(BABYLON.Vector3.Distance(gio.position, player.position) / 260, 0, 1);
-        stomp(0.12 + near * 0.88); shake = 0.25 + near * 1.8;
-      }
-      gio.position.y = Math.max(0, Math.sin((stepT / 0.9) * Math.PI)) * 2;
-    } else gio.position.y = 0;
-    if (S.total >= GOAL) { gioPhase = "lying"; phaseT = 0; stomp(1); shake = 3; }
+    if (fim && gioWalk >= 0.999) { gioPhase = "lying"; phaseT = 0; stomp(1); shake = 3; }
   } else {
     phaseT += dt;
-    const t = Math.min(1, phaseT / 1.2);
-    gio.position.set(BABYLON.Scalar.Lerp(BEDSIDE_POS.x, 0, t), BABYLON.Scalar.Lerp(0, BED.top + 2.6 * GIO_SCALE, t), BABYLON.Scalar.Lerp(BEDSIDE_POS.z, -BED.l / 2 + 2, t));
-    gio.rotation.set(t * Math.PI / 2, 0, 0);
-    if (phaseT > 1.6) endGame(true);
+    // deita de barriga pra cima, com a cabeça no travesseiro
+    const t = Math.min(1, phaseT / 1.4), e = t * t * (3 - 2 * t);
+    gio.rotationQuaternion = BABYLON.Quaternion.RotationAxis(new BABYLON.Vector3(0, 1, 1).normalize(), Math.PI * e);
+    gio.position.set(BABYLON.Scalar.Lerp(BEDSIDE_POS.x, 0, e), BABYLON.Scalar.Lerp(0, BED.top + 2.0 * GIO_SCALE, e), BABYLON.Scalar.Lerp(BEDSIDE_POS.z, -BED.l / 2 + 2, e));
+    if (phaseT > 1.4 && !gioLaid) { gioLaid = true; stomp(1); shake = 3; }
+    // a câmera olha pra barriga dele durante a cena
+    gio.computeWorldMatrix(true); belly.computeWorldMatrix(true);
+    const bp = belly.getAbsolutePosition(), cp = camera.position, dx = bp.x - cp.x, dy = bp.y - cp.y, dz = bp.z - cp.z;
+    const wantY = Math.atan2(dx, dz), wantX = BABYLON.Scalar.Clamp(-Math.atan2(dy, Math.hypot(dx, dz)), -1.3, 1.3);
+    const k = Math.min(1, dt * 2.5); let dyaw = wantY - camera.rotation.y; dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
+    camera.rotation.y += dyaw * k; camera.rotation.x += (wantX - camera.rotation.x) * k;
+    // a faca esquecida cai do teto na barriga
+    if (phaseT > 2.4 && !forgottenKnife) {
+      forgottenKnife = flyBases[0].createInstance("esquecida"); forgottenKnife.isVisible = true; forgottenKnife.scaling.setAll(FORGOTTEN_SCALE);
+      forgottenKnife.rotation.set(Math.PI / 2, 0.4, 0);          // ponta pra baixo
+      forgottenKnife.position.set(bp.x, bp.y + 90, bp.z); forgottenV = 0; shing(0.7);
+    }
+    if (forgottenKnife && !knifeHit) {
+      forgottenV += 160 * dt; forgottenKnife.position.y -= forgottenV * dt;
+      const stopY = bp.y + 0.4 * FORGOTTEN_SCALE;               // a ponta afunda um pouco na barriga
+      if (forgottenKnife.position.y <= stopY) { forgottenKnife.position.y = stopY; knifeHit = true; hitT = 0; stomp(1); shake = 3.5; showScream("AAAAAAAAAAI!!"); }
+    }
+    if (knifeHit) { hitT += dt; if (hitT > 3.2) endGame("twist"); }
   }
+}
+let gioLaid = false, forgottenKnife = null, forgottenV = 0, knifeHit = false, hitT = 0;
+const FORGOTTEN_SCALE = GIO_SCALE * 1.7;     // a faca esquecida é enorme perto de você, pra dar pra ver bem
+function showScream(txt) {
+  const d = document.createElement("div"); d.id = "scream"; d.textContent = txt;
+  d.style.cssText = "position:fixed;left:0;right:0;top:30%;text-align:center;font:900 90px system-ui;color:#fff;text-shadow:0 0 18px #e11d48,0 4px 0 #7f1d1d;z-index:20;pointer-events:none;letter-spacing:4px";
+  document.body.appendChild(d); setTimeout(() => d.remove(), 3000);
 }
 
 // ---------- menus (pausa) ----------
@@ -1742,7 +1775,7 @@ const BED_LAYOUT = "2", oldLayout = localStorage.getItem(BED_KEY + "-layout") !=
 buildBed(Math.max(0, GOAL - Math.floor(S.total) - Math.ceil(S.queue) - Math.ceil(S.carrying)), oldLayout ? null : loadBed());
 if (oldLayout) { localStorage.setItem(BED_KEY + "-layout", BED_LAYOUT); bedDirty = true; saveBed(); bedDirty = false; }
 bedReady = true;
-gioWalk = Math.pow(Math.min(1, S.total / GOAL), 0.6);
+gioWalk = Math.min(0.985, Math.max(0, 1 - knivesOnBed() / GOAL));
 let hudT = 0, saveT = 0, bedSaveT = 0;
 engine.runRenderLoop(() => {
   const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
