@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Salvando o Giobozo — playtest</title>
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=11">
   <style>/* só no teste da subida */
     .up.owned:disabled { opacity: 1; border-color: #22c55e; background: rgba(34,197,94,.12); }
     .up.owned .cost { color: #4ade80; font-weight: 700; }
@@ -45,7 +45,8 @@
 <body>
   <canvas id="game"></canvas>
 
-  <div id="hud"><span class="ingot hudIngot"></span><span id="bars">0</span></div>
+  <div id="hud"><span class="coin hudCoin"></span><span id="bars">0</span></div>
+  <div id="steelHud"><span class="ingot"></span><span id="steelN">0</span><small>barras de aço na mão</small></div>
   <div id="handHud"><span class="handIc">✋</span><div id="handBar"><div id="handFill"></div><span id="handNum">10 / 10</span></div></div>
   <div id="cutFlash"></div>
   <div id="bagHud"><span class="bagIc">🎒</span><span id="carry">0 / 1</span></div>
@@ -85,7 +86,7 @@
       <h1>Salvando o Giobozo</h1>
       <p>1.000.000 de facas na cama. Derreta todas antes do Giobozo deitar.</p>
       <button id="startBtn" class="big">Jogar</button>
-      <p class="small">WASD anda · Shift corre · mouse olha · E pega / despeja / usa o PC (escrivaninha) · Espaço pula / desce a corda · Tab vê upgrades · Esc pausa</p>
+      <p class="small">WASD anda · Shift corre · mouse olha · E pega / despeja / usa o celular (embaixo da cama) · Espaço pula / desce a corda · Tab vê upgrades · Esc pausa</p>
     </div>
   </div>
 
@@ -94,6 +95,7 @@
   <div id="rewardTag" class="hidden"></div>
   <div id="slowFx"></div>
   <div id="statusCol"><div id="slowTag"></div><div id="boostTag"></div></div>
+
 
 
   <div id="crosshair"></div>
@@ -112,6 +114,6 @@
 
   <button id="resetBtn" title="Apagar progresso">Resetar</button>
 
-  <script src="game.js?v=10"></script>
+  <script src="game.js?v=11"></script>
 </body>
 </html>

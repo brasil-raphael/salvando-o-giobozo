@@ -9,7 +9,7 @@ const GOAL = 1_000_000;                        // a montanha inteira
 const BED = { w: 80, l: 116, top: 18 };          // colchão: largura (x), comprimento (z), altura do topo
 const FURNACE_POS = new BABYLON.Vector3(BED.w / 2 + 16, 0, -BED.l / 2 + 10);   // no chão do quarto
 const ROPE_Z = -BED.l / 2 + 24;                // corda de lençol pendurada na lateral da cama
-const ROOM = { x1: -BED.w / 2,          /* cama encostada na parede do armário */ x2: BED.w / 2 + 134, z1: -BED.l / 2 - 150, z2: BED.l / 2 + 5 };
+const ROOM = { x1: -BED.w / 2,          /* cama encostada na parede do armário */ x2: BED.w / 2 + 134, z1: -BED.l / 2 - 150, z2: BED.l / 2 };      // cabeceira da cama encostada na parede de trás
 const GIO_SCALE = 18;                          // Giobozo gigante (~232 de altura; o teto tem 300; você tem 1)
 const DOOR_POS = new BABYLON.Vector3(84, 0, -BED.l / 2 - 140);   // entra pela porta marrom, longe do guarda-roupa (ele tem ~170 de largura)
 const BEDSIDE_POS = new BABYLON.Vector3(84, 0, -BED.l / 2 - 38);  // para no pé da cama (do lado direito, sem encostar no armário)
@@ -30,9 +30,8 @@ const UPGRADES = {
     // uma linha por item: comprados ficam na lista com ✔ (preços provisórios)
     climb1: { step: 1, name: "Escada",         icon: "🪜", price: 40,    info: () => "sobe bem mais rápido que a corda de lençol" },
     climb2: { step: 2, name: "Elevador",       icon: "🛗", price: 160,   info: () => "aperta E e ele sobe sozinho" },
-    climb3: { step: 3, name: "Jetpack",        icon: "🚀", price: 640,   info: () => "segura Espaço do lado da cama e voa pra cima" },
-    climb4: { step: 4, name: "Trampolim",      icon: "🤸", price: 2560,  info: () => "pula nele e é arremessado até a cama" },
-    climb5: { step: 5, name: "Teletransporte", icon: "🌀", price: 10240, info: () => "E na plataforma e você aparece na cama na hora" },
+    climb3: { step: 3, name: "Trampolim",      icon: "🤸", price: 2560,  info: () => "pula nele e é arremessado até a cama" },
+    climb4: { step: 4, name: "Teletransporte", icon: "🌀", price: 10240, info: () => "E na plataforma e você aparece na cama na hora" },
   }},
   mao:      { title: "Mão",      icon: "✋", items: {
     // toda ferramenta terá estes 2 upgrades separados: quantas pega por vez e alcance
@@ -46,6 +45,12 @@ const UPGRADES = {
     // preço simbólico até a economia ser balanceada
     debt:     { name: "Quitar a dívida", icon: "💸", base: 25, growth: 1, max: 1, info: l => l > 0 ? "dívida paga: o cobrador nunca mais liga" : "o telefone para de tocar pra sempre (valor simbólico)" },
   }},
+  jetpack:  { title: "Jetpack",  icon: "🚀", items: {
+    // upgrade do personagem (não faz parte da subida); preços provisórios até a economia ser balanceada
+    jet:      { name: "Jetpack", icon: "🚀", base: 640, growth: 1, max: 1, info: l => l > 0 ? "nas suas costas: no ar, segura Espaço pra voar" : "pula e segura Espaço no ar pra voar, em qualquer lugar" },
+    fuel:     { name: "Combustível", icon: "⛽", hideUntil: () => S.lv.jet >= 1, base: 150, growth: 1.8, info: l => `voa por ${stat("fuel").toFixed(1).replace(".", ",")} s` },
+    thrust:   { name: "Turbina", icon: "💨", hideUntil: () => S.lv.jet >= 1, base: 200, growth: 1.8, info: l => `sobe a ${stat("thrust").toFixed(1).replace(".", ",")} de velocidade` },
+  }},
   pa:       { title: "Pá",       icon: "🪏", locked: true, items: {} },
   ima:      { title: "Ímã",      icon: "🧲", locked: true, items: {} },
   aspirador:{ title: "Aspirador", icon: "🌀", locked: true, items: {} },
@@ -55,12 +60,14 @@ const UPGRADES = {
     dump:     { name: "Despejo rápido", icon: "⏩",  base: 12, growth: 1.6, info: l => `joga ${fmt(stat("dump"))} facas/s na fornalha` },
   }},
 };
-const BAR = '<span class="ingot"></span>';   // ícone de barra de aço
+const BAR = '<span class="coin"></span>';    // ícone do dinheiro: moeda amarela com cifrão (nome e símbolo ainda vão ser pensados)
+const STEEL = '<span class="ingot"></span>';  // ícone de barra de aço
 
 const defaultState = () => ({
-  bars: 0, total: 0, elapsed: 0, over: false, carrying: 0, bagT: [], queue: 0, queueT: [], meltAcc: 0, packs: 0, handHp: 10,
-  lv: { climb: 0, speed: 0, capacity: 0, radius: 0, reach: 0, glove: 0, heal: 0, hp: 0, melt: 0, yield: 0, dump: 0, debt: 0 },
-  perk: { debt: 1, climb: 1, speed: 1, capacity: 1, radius: 1, reach: 1, glove: 1, heal: 1, hp: 1, melt: 1, yield: 1, dump: 1 },
+  bars: 0, trayN: 0, trayV: 0, steelN: 0, steelV: 0, total: 0, elapsed: 0, over: false, carrying: 0, bagT: [], queue: 0, queueT: [], meltAcc: 0, packs: 0, handHp: 10,
+  climbV: 2,                       // 2 = subida sem a jetpack (escada, elevador, trampolim, teletransporte)
+  lv: { jet: 0, fuel: 0, thrust: 0, climb: 0, speed: 0, capacity: 0, radius: 0, reach: 0, glove: 0, heal: 0, hp: 0, melt: 0, yield: 0, dump: 0, debt: 0 },
+  perk: { jet: 1, fuel: 1, thrust: 1, debt: 1, climb: 1, speed: 1, capacity: 1, radius: 1, reach: 1, glove: 1, heal: 1, hp: 1, melt: 1, yield: 1, dump: 1 },
   savedAt: Date.now(),
 });
 let S = load();
@@ -78,6 +85,8 @@ function stat(k) {
     case "heal":     return stat("handHp") / 8 * Math.pow(1.35, l) * m;     // vida por segundo no kit (cura completa ~8s no nível 0)
     case "handHp":   return Math.floor(10 + S.lv.hp * 4 * S.perk.hp);        // vida máxima da mão: 10, 14, 18...
     case "dump":     return 2 * Math.pow(1.35, l) * m;                       // facas/s jogadas na fornalha
+    case "fuel":     return 4 * Math.pow(1.25, l) * m;                       // segundos de voo do jetpack (base 4 s: dá pra chegar na cama, sobrando pouco)
+    case "thrust":   return 6 * Math.pow(1.2, l) * m;                        // velocidade de subida do jetpack
   }
 }
 const upCost = (def, l) => Math.ceil(def.base * Math.pow(def.growth, l));
@@ -105,6 +114,10 @@ function load() {
     if (!s) return defaultState();
     const d = defaultState();
     const st = { ...d, ...s, lv: { ...d.lv, ...s.lv }, perk: { ...d.perk, ...s.perk } };
+    if (s.climbV !== 2) {            // save antigo: a jetpack era o 3º item da subida; vira compra separada (ninguém perde nada)
+      if ((st.lv.climb || 0) >= 3) { st.lv.jet = 1; st.lv.climb -= 1; }
+      st.climbV = 2;
+    }
     // fornalha continua derretendo enquanto você está fora
     const away = Math.min((Date.now() - (s.savedAt || Date.now())) / 1000, 8 * 3600);
     st.__away = away;
@@ -160,13 +173,16 @@ box("knob", 10, 3, 6, DOOR_POS.x - 62, 130, ROOM.z1 + 4, metalMat, false);
 
 // objetos sólidos no chão (o jogador não atravessa)
 const solids = [];
-const solid = (x1, x2, z1, z2, on) => solids.push({ x1, x2, z1, z2, on });   // on(): só bloqueia quando esse objeto existe
+const solid = (x1, x2, z1, z2, on, top, y0) => solids.push({ x1, x2, z1, z2, on, top, y0 });   // on(): só bloqueia quando esse objeto existe · top/y0: altura do topo e da base (sem top = vai até o teto)
+// um sólido bloqueia quem está com os pés abaixo do topo dele (e a cabeça acima da base); com top definido, dá pra ficar em cima
+const blocks = (o, feet) => !(o.on && !o.on()) && feet < (o.top === undefined ? Infinity : o.top) - 0.05 && feet + 1.7 > (o.y0 || 0);
+let onTop = null;            // sólido em cima do qual o jogador está (criado-mudo, telefone...)
 
 // cortina preta atrás da cama (janela)
 const curtainMat = mat("#1a1a1f"); curtainMat.specularColor = new BABYLON.Color3(0.15, 0.15, 0.18);
 for (let x = -46; x <= 46; x += 4) {
   const f = BABYLON.MeshBuilder.CreateCylinder("fold", { diameter: 4.6, height: WALL_H - 40, tessellation: 8 }, scene);
-  f.scaling.z = 0.6; f.position.set(x, (WALL_H - 40) / 2 + 20, ROOM.z2 - 2.5); f.material = curtainMat;
+  f.scaling.z = 0.35; f.position.set(x, (WALL_H - 40) / 2 + 20, ROOM.z2 - 0.9); f.material = curtainMat;
 }
 
 // guarda-roupa de madeira listrada (canto da frente, à esquerda), uma porta aberta com roupas
@@ -275,13 +291,100 @@ for (let a = 0; a < 5; a++) { const leg = box("chairFoot", 12, 1.2, 1.6, CX + Ma
 solid(CX - 12, CX + 10, CZ - 11, CZ + 11);
 
 // criado-mudo de madeira com gavetas, ao lado da cabeceira
-const NX = BED.w / 2 + 11, NZ = BED.l / 2 - 6;
-box("night", 16, 22, 14, NX, 11, NZ, deskWood);
-box("nightTop", 16.4, 1, 14.4, NX, 22.4, NZ, glassMat);
-box("nightDrawer", 0.6, 8, 12, NX - 8.2, 15, NZ, mat("#a36d38"));
-box("nightDrawer2", 0.6, 8, 12, NX - 8.2, 5.5, NZ, mat("#a36d38"));
-box("papers", 9, 2.5, 10, NX + 1, 24, NZ, mat("#e9e2cf"));
-solid(NX - 8, NX + 8, NZ - 7, NZ + 7);
+const NX = BED.w / 2 + 8.6, NZ = ROOM.z2 - 7;      // colado na cama (só uma frestinha), encostado na parede de trás      // encostado na parede de trás
+const NIGHT_TOP = 18.5;      // na altura do colchão: dá pra pular da cama pro criado-mudo
+box("night", 16, NIGHT_TOP - 1, 14, NX, (NIGHT_TOP - 1) / 2, NZ, deskWood);
+box("nightTop", 16.4, 1, 14.4, NX, NIGHT_TOP - 0.5, NZ, glassMat);
+box("nightDrawer", 12, 7, 0.6, NX, 12.6, NZ - 7.2, mat("#a36d38"));      // gavetas viradas pra frente do quarto
+box("nightDrawer2", 12, 7, 0.6, NX, 4.6, NZ - 7.2, mat("#a36d38"));
+solid(NX - 8, NX + 8, NZ - 7, NZ + 7, undefined, NIGHT_TOP);      // dá pra ficar em cima do tampo
+const NIGHT_SOLID = solids[solids.length - 1];
+// ---------- pilha de bagunça do lado do criado-mudo (oposto à cama): roupa suja, lata de batata, pacotes de salgadinho e garrafa de refri ----------
+// é uma rampa macia: dá pra ir escalando do chão até o tampo do criado-mudo (sem marcas de verdade, só embalagens parecidas)
+const HEAP = { x0: NX + 8, x1: NX + 36, z0: NZ - 11, z1: ROOM.z2, top: NIGHT_TOP };      // encostado no criado-mudo a pilha fica exatamente na altura do tampo
+const HEAP_MESHES = new Set();
+const _heapRay = new BABYLON.Ray(BABYLON.Vector3.Zero(), new BABYLON.Vector3(0, -1, 0), 60);
+const _heapPred = m => HEAP_MESHES.has(m);
+const HEAP_PTS = [[0, 0], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5], [1.1, 0], [-1.1, 0], [0, 1.1], [0, -1.1]];   // olha um pouco à frente: começa a subir antes de chegar no objeto
+function heapGround(x, z) {         // chão da pilha: rampa lisa da base (ponta baixa) até o tampo do criado-mudo; fora dela, 0
+  if (x < HEAP.x0 - 0.5 || x > HEAP.x1 || z < HEAP.z0 + 2 || z > HEAP.z1) return 0;
+  const L = HEAP.x1 - HEAP.x0;            // rampa que passa por cima das quinas de todos os degraus (a câmera nunca entra neles)
+  return Math.min(HEAP.top, HEAP.top * (HEAP.x1 - x + L / HEAP_N) / L + 0.4);
+}
+const heapEyeLift = g => 1.2 * Math.sin(Math.PI * BABYLON.Scalar.Clamp(g / HEAP.top, 0, 1));   // na subida a câmera fica mais alta (some no chão e no topo)
+let floorBase = 0;                   // altura do chão sob o jogador no modo "floor" (0 = piso; sobe na pilha suavemente)
+// degraus da pilha (como a foto de referência): 7 degraus descendo do tampo do criado-mudo até o chão; o miolo é escuro e as roupas caem por cima das beiradas
+const HEAP_N = 14, HEAP_STEP = (HEAP.x1 - HEAP.x0) / HEAP_N, HEAP_FRONT = HEAP.z0 + 2.5;
+function heapH(x, z) {               // altura do degrau (sem a roupa) num ponto
+  if (x < HEAP.x0 || x >= HEAP.x1 || z < HEAP_FRONT || z >= HEAP.z1) return 0;
+  const i = Math.floor((x - HEAP.x0) / HEAP_STEP);
+  return HEAP.top * (HEAP_N - i) / HEAP_N;
+}
+(() => {
+  const coreMat = mat("#1b1c20"); coreMat.specularColor = BABYLON.Color3.Black();
+  for (let i = 0; i < HEAP_N; i++) {               // miolo: um bloco escuro por degrau (some embaixo da roupa)
+    const h = HEAP.top * (HEAP_N - i) / HEAP_N, w = HEAP_STEP + 0.02;
+    const c = BABYLON.MeshBuilder.CreateBox("heapCore", { width: w, height: h - 0.2, depth: HEAP.z1 - HEAP_FRONT }, scene);
+    c.position.set(HEAP.x0 + (i + 0.5) * HEAP_STEP, (h - 0.2) / 2, (HEAP_FRONT + HEAP.z1) / 2); c.material = coreMat; c.receiveShadows = true; HEAP_MESHES.add(c);
+  }
+  // roupas: panos de verdade (malha) que deitam no degrau e despencam pelas beiradas, em camadas
+  const cols = ["#1e2024", "#1e2024", "#2b2d33", "#3c5578", "#5b7aa3", "#8b8e94", "#d9d6cf", "#6e1f2c", "#a3262b", "#d8b22e", "#5c2f86", "#b8bcc3"];
+  const clothMats = cols.map((c, i) => { const m = mat(c); m.specularColor = new BABYLON.Color3(0.02, 0.02, 0.02); m.backFaceCulling = false; return m; });
+  const groups = clothMats.map(() => []);
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const rawTop = (x, z) => { let y = heapH(x, z); if (y === 0 && z < HEAP_FRONT && x > HEAP.x0 && x < HEAP.x1) y = Math.max(0, heapH(x, HEAP_FRONT + 0.1) - (HEAP_FRONT - z) * 3); return y; };
+  const surfTop = (x, z) => { let t = 0, n = 0; for (const ox of [-1.6, -0.8, 0, 0.8, 1.6]) for (const oz of [-1.2, 0, 1.2]) { t += rawTop(x + ox, z + oz); n++; } return Math.max(t / n, rawTop(x, z) - 0.6); };   // pano assenta suave por cima das quinas
+  const piece = (cx, cz, w, d, rot, lift, amp, ci) => {
+    const g = BABYLON.MeshBuilder.CreateGround("heapCloth", { width: w, height: d, subdivisions: 12, updatable: true }, scene);
+    const pos = g.getVerticesData(BABYLON.VertexBuffer.PositionKind), cr = Math.cos(rot), sr = Math.sin(rot), ph = rnd() * 6;
+    for (let v = 0; v < pos.length; v += 3) {
+      const lx = pos[v], lz = pos[v + 2], wx = cx + lx * cr - lz * sr, wz = cz + lx * sr + lz * cr;
+      const edge = Math.min(1, (w / 2 - Math.abs(lx)) * 0.8, (d / 2 - Math.abs(lz)) * 0.8);       // borda do pano cai um pouquinho
+      pos[v] = wx - cx; pos[v + 1] = surfTop(wx, wz) + lift + amp * Math.sin(lx * 1.5 + ph) * Math.cos(lz * 1.2 - ph) - (1 - Math.max(0, edge)) * 0.25; pos[v + 2] = wz - cz;
+    }
+    g.updateVerticesData(BABYLON.VertexBuffer.PositionKind, pos);
+    const nr = []; BABYLON.VertexData.ComputeNormals(pos, g.getIndices(), nr); g.updateVerticesData(BABYLON.VertexBuffer.NormalKind, nr);
+    g.position.set(cx, 0, cz); groups[ci].push(g);
+  };
+  // camada de baixo: retalhos em xadrez (vizinhos em alturas diferentes, nada pisca), cobrindo degraus e a frente
+  const CW = 4.6, CD = 3.8;
+  for (let ix = 0; HEAP.x0 + ix * CW < HEAP.x1 + 1; ix++) for (let iz = 0; HEAP.z0 + iz * CD < HEAP.z1; iz++) {
+    const cx = HEAP.x0 + (ix + 0.5) * CW + (rnd() - 0.5) * 0.6, cz = HEAP.z0 + (iz + 0.5) * CD + (rnd() - 0.5) * 0.5;
+    piece(cx, cz, CW * 1.3, CD * 1.3, (rnd() - 0.5) * 0.35, (ix + iz) % 2 ? 0.45 : 0.15, 0.07, Math.floor(rnd() * cols.length));
+  }
+  // por cima: peças penduradas nas quinas dos degraus (perna de calça, manga), como na foto
+  for (let i = 0; i < 9; i++) {
+    const st = Math.floor(rnd() * HEAP_N), cx = HEAP.x0 + (st + 1) * HEAP_STEP - 0.2, cz = HEAP.z0 + 3 + rnd() * (HEAP.z1 - HEAP.z0 - 5);
+    piece(cx, cz, 3.2, 2.2 + rnd() * 1.5, (rnd() - 0.5) * 0.4, 0.5, 0.05, [3, 4, 6, 8, 11][Math.floor(rnd() * 5)]);
+  }
+  groups.forEach((g, i) => { if (!g.length) return; const m = BABYLON.Mesh.MergeMeshes(g, true, true); m.name = "heapClothes"; m.material = clothMats[i]; m.receiveShadows = true; shadows.addShadowCaster(m); HEAP_MESHES.add(m); });
+  // embalagens em pé nos degraus (parecidas com as de verdade, sem marca): são sólidas, você contorna
+  const tex = (w, h, draw) => { const t = new BABYLON.DynamicTexture("heapTex", { width: w, height: h }, scene, true); draw(t.getContext(), w, h); t.update(); const m = new BABYLON.StandardMaterial("heapTexMat", scene); m.diffuseTexture = t; m.specularColor = new BABYLON.Color3(0.08, 0.08, 0.08); return m; };
+  const canMat = tex(256, 256, (c, w, h) => { c.fillStyle = "#c8161d"; c.fillRect(0, 0, w, h); c.fillStyle = "#f3e7cf"; c.beginPath(); c.ellipse(w * 0.25, h * 0.42, 34, 44, 0, 0, 7); c.fill(); c.ellipse(w * 0.75, h * 0.42, 34, 44, 0, 0, 7); c.fill(); c.fillStyle = "#e9b54a"; c.fillRect(0, h * 0.78, w, 18); });
+  const bagMat = tex(256, 256, (c, w, h) => { c.fillStyle = "#1f5fbf"; c.fillRect(0, 0, w, h); c.fillStyle = "#ffd21f"; c.beginPath(); c.arc(w / 2, h * 0.6, 62, 0, 7); c.fill(); c.fillStyle = "#ff8a1f"; c.fillRect(30, 40, w - 60, 46); c.fillStyle = "#ffffff"; c.fillRect(0, h - 16, w, 16); });
+  const colaMat = mat("#24110c"), capMat = mat("#c41d1d");
+  const labelMat = tex(512, 128, (c, w, h) => { c.fillStyle = "#c41d1d"; c.fillRect(0, 0, w, h); c.strokeStyle = "#ffffff"; c.lineWidth = 12; c.fillStyle = "#ffffff";
+    for (const ox of [128, 384]) { c.beginPath(); c.moveTo(ox - 70, 64); c.lineTo(ox + 40, 64); c.stroke(); c.beginPath(); c.moveTo(ox + 70, 64); c.lineTo(ox + 30, 34); c.lineTo(ox + 30, 94); c.fill(); } });
+  const lidMat = mat("#e8e2d4");
+  const place = (m, x, z) => { m.receiveShadows = true; shadows.addShadowCaster(m); return m; };
+  const can = (x, z) => { const b = heapH(x, z) + 0.15;
+    const body = place(BABYLON.MeshBuilder.CreateCylinder("chipsCan", { diameter: 3, height: 10, tessellation: 18 }, scene)); body.material = canMat; body.position.set(x, b + 5, z);
+    const lid = place(BABYLON.MeshBuilder.CreateCylinder("chipsLid", { diameter: 3.08, height: 0.35, tessellation: 18 }, scene)); lid.material = lidMat; lid.position.set(x, b + 10.1, z);
+    solid(x - 1.5, x + 1.5, z - 1.5, z + 1.5, undefined, b + 10.3, b); };
+  const bag = (x, z, ry) => { const b = heapH(x, z) + 0.15;
+    const m = place(BABYLON.MeshBuilder.CreateBox("snackBag", { width: 6.5, height: 8.5, depth: 1.6 }, scene)); m.material = bagMat; m.position.set(x, b + 4.2, z); m.rotation.set(-0.12, ry, 0); m.scaling.set(1, 1, 1);
+    solid(x - 3.3, x + 3.3, z - 1.3, z + 1.3, undefined, b + 8.5, b); };
+  const bottle = (x, z) => { const b = heapH(x, z) + 0.15;
+    const body = place(BABYLON.MeshBuilder.CreateCylinder("sodaBody", { diameter: 4.2, height: 8.6, tessellation: 18 }, scene)); body.material = colaMat; body.position.set(x, b + 4.3, z);
+    const lab = place(BABYLON.MeshBuilder.CreateCylinder("sodaLabel", { diameter: 4.28, height: 3, tessellation: 18 }, scene)); lab.material = labelMat; lab.position.set(x, b + 4.6, z);
+    const nk = place(BABYLON.MeshBuilder.CreateCylinder("sodaNeck", { diameterTop: 1.3, diameterBottom: 4.2, height: 3, tessellation: 18 }, scene)); nk.material = colaMat; nk.position.set(x, b + 10.1, z);
+    const cap = place(BABYLON.MeshBuilder.CreateCylinder("sodaCap", { diameter: 1.5, height: 0.8, tessellation: 12 }, scene)); cap.material = capMat; cap.position.set(x, b + 12, z);
+    solid(x - 2.1, x + 2.1, z - 2.1, z + 2.1, undefined, b + 12.4, b); };
+  const sx = i => HEAP.x0 + (i + 0.5) * (HEAP.x1 - HEAP.x0) / 7;       // posição ao longo da pilha (0 = perto do criado-mudo, 6 = base)
+  // encostados na parede de trás e na frente: o meio (o caminho) fica livre
+  bottle(sx(1), 55.6); bag(sx(3), 56.2, 0.1); can(sx(5), 56.3);      // encostados na parede, nos degraus
+  bag(sx(4), 42.2, 0.2); can(HEAP.x1 + 2, 42.5); bottle(HEAP.x1 + 2.5, 56);   // na frente e no chão, só nas pontas: o caminho do meio fica livre
+})();
 // kit de primeiros socorros no chão, encostado no criado-mudo: E cura a mão
 const KIT_POS = new BABYLON.Vector3(NX - 2, 0, NZ - 8.2);
 box("kit", 2.2, 1.5, 1.1, KIT_POS.x, 0.75, KIT_POS.z, mat("#f4f4f4"));
@@ -300,6 +403,25 @@ const legMat = mat("#141418");
 const LEG_X = BED.w / 2 - 2.5, LEG_Z = BED.l / 2 - 2.5;
 for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) box("leg", 3, BED.top - 8, 3, x * LEG_X, (BED.top - 8) / 2, z * LEG_Z, legMat);
 let fallV = 0, jumpH = 0, jumpV = 0, fallSide = "x";
+const FALL_G = 52;      // gravidade da queda (era 40; um pouco mais rápida)
+// topo da fornalha é chão de verdade: quem cai da cama em cima dela fica lá em cima (e pode andar e pular)
+const FURN_TOP = 7, FURN_HX = 4.2, FURN_HZ = 3.2;
+let onFurnace = false;
+const overFurnace = (x, z, m = 0) => Math.abs(x - FURNACE_POS.x) < FURN_HX + m && Math.abs(z - FURNACE_POS.z) < FURN_HZ + m;
+// colisão da fornalha em qualquer altura (caindo, pulando, voando de jetpack): o corpo da fornalha até o topo e a chaminé até a ponta
+const CHIM_X = 2, CHIM_Z = 1.5, CHIM_R = 1.3, CHIM_TOP = FURN_TOP + 9;
+function furnaceCollide() {
+  if (onFurnace) return;
+  const feet = player.position.y - 0.55;
+  if (feet < FURN_TOP - 0.05) {
+    const fdx = player.position.x - FURNACE_POS.x, fdz = player.position.z - FURNACE_POS.z;
+    if (Math.abs(fdx) < 4.6 && Math.abs(fdz) < 3.6) { if (4.6 - Math.abs(fdx) < 3.6 - Math.abs(fdz)) player.position.x = FURNACE_POS.x + Math.sign(fdx || 1) * 4.6; else player.position.z = FURNACE_POS.z + Math.sign(fdz || 1) * 3.6; }
+  }
+  if (feet < CHIM_TOP) {
+    const cx = player.position.x - (FURNACE_POS.x + CHIM_X), cz = player.position.z - (FURNACE_POS.z + CHIM_Z), cd = Math.hypot(cx, cz);
+    if (cd < CHIM_R) { const ux = cd > 1e-3 ? cx / cd : 1, uz = cd > 1e-3 ? cz / cd : 0; player.position.x = FURNACE_POS.x + CHIM_X + ux * CHIM_R; player.position.z = FURNACE_POS.z + CHIM_Z + uz * CHIM_R; }
+  }
+}
 for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) solid(x * LEG_X - 1.5, x * LEG_X + 1.5, z * LEG_Z - 1.5, z * LEG_Z + 1.5);   // pés da cama
 const mattress = box("mattress", BED.w, 3, BED.l, 0, BED.top - 1.5, 0, bedBlack, false);
 const pillowTex = new BABYLON.DynamicTexture("pillowTex", { width: 512, height: 256 }, scene);
@@ -308,17 +430,30 @@ const pillowTex = new BABYLON.DynamicTexture("pillowTex", { width: 512, height: 
     const x0 = i * 26 + (k % 2) * 8, y0 = k * 32; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0 + 14, y0 + 22); g.stroke(); }
   pillowTex.update(); }
 const pillowMat = new BABYLON.StandardMaterial("pillowMat", scene); pillowMat.diffuseTexture = pillowTex; pillowMat.specularColor = new BABYLON.Color3(0.05, 0.05, 0.05);
+const PILLOWS = [];        // travesseiros têm volume: dá pra subir neles (não atravessa)
 [[-BED.w / 4, 0.15], [BED.w / 4 - 2, -0.2]].forEach(([x, r]) => {
+  PILLOWS.push({ x, z: BED.l / 2 - 7.5, r, rx: (BED.w / 2 - 4) / 2, ry: 4.5 / 2, rz: 13 / 2, cy: BED.top + 1.8 });
   const p = BABYLON.MeshBuilder.CreateSphere("pillow", { diameter: 1, segments: 16 }, scene);
   p.scaling.set(BED.w / 2 - 4, 4.5, 13); p.rotation.y = r; p.position.set(x, BED.top + 1.8, BED.l / 2 - 7.5); p.material = pillowMat;
   p.receiveShadows = true; shadows.addShadowCaster(p);
 });
-const brown = mat("#6b4126"); brown.specularColor = new BABYLON.Color3(0.05, 0.05, 0.05);
-for (let i = 0; i < 9; i++) {           // cobertor marrom amarrotado do lado dos travesseiros
-  const b = BABYLON.MeshBuilder.CreateSphere("blanket", { diameter: 1, segments: 8 }, scene);
-  b.scaling.set(8 + Math.random() * 6, 2.5 + Math.random() * 2.5, 6 + Math.random() * 5); b.rotation.y = Math.random() * 3;
-  b.position.set(-BED.w / 2 + 10 + Math.random() * 14, BED.top + 0.8, BED.l / 2 - 26 + Math.random() * 10); b.material = brown;
-  b.receiveShadows = true; shadows.addShadowCaster(b);
+// altura do jogador em pé em cima da cama num ponto: colchão, monte de facas (olhando as casas vizinhas) e travesseiros
+function bedGroundY(x, z) {
+  const pc = cellAt(x, z);
+  let top = colTop(pc);
+  if (pc >= 0) for (const n of neighbors(pc)) if (n >= 0) top = Math.max(top, colTop(n) - 0.2);
+  return Math.max(BED.top, top, pillowTop(x, z) - 0.25) + 0.55;      // -0.25: afunda um pouquinho no travesseiro (é macio)
+}
+// altura da superfície dos travesseiros num ponto (0 se não tem travesseiro ali)
+function pillowTop(x, z) {
+  let h = 0;
+  for (const p of PILLOWS) {
+    const dx = x - p.x, dz = z - p.z, c = Math.cos(p.r), s = Math.sin(p.r);
+    const lx = dx * c - dz * s, lz = dx * s + dz * c;          // no referencial do travesseiro (girado)
+    const q = 1 - (lx / p.rx) ** 2 - (lz / p.rz) ** 2;
+    if (q > 0) h = Math.max(h, p.cy + p.ry * Math.sqrt(q));
+  }
+  return h;
 }
 
 // fornalha no chão do quarto (boca virada pra cama)
@@ -350,7 +485,7 @@ const CLIMB = [
   { name: "Corda de lençol", icon: "🧵", desc: "segura W pra subir" },
   { name: "Escada",          icon: "🪜", desc: "sobe bem mais rápido que a corda" },
   { name: "Elevador",        icon: "🛗", desc: "aperta E e ele sobe sozinho" },
-  { name: "Jetpack",         icon: "🚀", desc: "segura Espaço do lado da cama e voa pra cima" },
+  { name: "Jetpack",         icon: "🚀", desc: "pula e segura Espaço no ar pra voar em qualquer lugar (gasta combustível)" },
   { name: "Trampolim",       icon: "🤸", desc: "pula nele e é arremessado até a cama, no ponto de saída" },
   { name: "Teletransporte",  icon: "🌀", desc: "E e você aparece na hora na cama, no ponto de saída" },
 ];
@@ -388,16 +523,25 @@ const jetFlames = [];
 function makeFlames() { for (const dx of [-0.25, 0.25]) { const f = BABYLON.MeshBuilder.CreateCylinder("flame", { diameterTop: 0.02, diameterBottom: 0.12, height: 0.35, tessellation: 8 }, scene);
   f.material = mat("#ff9a2f", "#ff6a00"); f.parent = camera; f.position.set(dx, -0.55, 0.55); f.rotation.x = Math.PI; f.isVisible = false; jetFlames.push(f); } }
 // física: corda, escada e trilhos do elevador são sólidos (não dá pra atravessar)
-solid(BED.w / 2 + 0.45, BED.w / 2 + 0.75, ROPE_Z - 0.8, ROPE_Z + 0.8, () => S.lv.climb === 0);
-solid(BED.w / 2 + 0.55, BED.w / 2 + 0.85, ROPE_Z - 1.05, ROPE_Z + 1.05, () => S.lv.climb === 1);
-for (const [dx, dz] of [[-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]]) solid(ELEV_X + dx - 0.15, ELEV_X + dx + 0.15, ROPE_Z + dz - 0.15, ROPE_Z + dz + 0.15, () => S.lv.climb >= 2);
+// quais peças de subida estão no quarto: no jogo, só a mais nova (comprou a próxima, a anterior some; a jetpack é upgrade do personagem, fora da subida);
+// no ?teste, todas as já compradas ficam (pra testar cada uma). Corda e escada ocupam o mesmo lugar: a escada substitui a corda sempre.
+const climbHas = {
+  rope:   () => S.lv.climb === 0,
+  ladder: () => TEST ? S.lv.climb >= 1 : S.lv.climb === 1,
+  elev:   () => TEST ? S.lv.climb >= 2 : S.lv.climb === 2,
+  tramp:  () => TEST ? S.lv.climb >= 3 : S.lv.climb === 3,
+  tele:   () => S.lv.climb >= 4,
+};
+const ropeUsable = () => climbHas.rope() || climbHas.ladder();
+solid(BED.w / 2 + 0.45, BED.w / 2 + 0.75, ROPE_Z - 0.8, ROPE_Z + 0.8, climbHas.rope);
+solid(BED.w / 2 + 0.55, BED.w / 2 + 0.85, ROPE_Z - 1.05, ROPE_Z + 1.05, climbHas.ladder);
+for (const [dx, dz] of [[-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]]) solid(ELEV_X + dx - 0.15, ELEV_X + dx + 0.15, ROPE_Z + dz - 0.15, ROPE_Z + dz + 0.15, climbHas.elev);
 function applyClimbVisuals() {
-  const l = S.lv.climb;
-  ropeParts.forEach(m => m.setEnabled(l === 0));
-  ladderParts.forEach(m => m.setEnabled(l === 1));
-  elevParts.forEach(m => m.setEnabled(l >= 2));
-  trampParts.forEach(m => m.setEnabled(l >= 4));
-  teleParts.forEach(m => m.setEnabled(l >= 5));
+  ropeParts.forEach(m => m.setEnabled(climbHas.rope()));
+  ladderParts.forEach(m => m.setEnabled(climbHas.ladder()));
+  elevParts.forEach(m => m.setEnabled(climbHas.elev()));
+  trampParts.forEach(m => m.setEnabled(climbHas.tramp()));
+  teleParts.forEach(m => m.setEnabled(climbHas.tele()));
 }
 
 // jogador (bonequinho)
@@ -579,7 +723,8 @@ function rollType(c, k, f = 1) {
 // câmera
 // primeira pessoa, na altura de uma formiga: a cama vira um continente
 const KNIFE_SCALE = 1.5;     // tamanho das facas da pilha e das que voam (era 1.6; só um pouquinho menor)
-const EYE = 1.5;    // olho a 1,2 do colchão: bichinho pequeno numa cama gigante
+const EYE = 1.5;
+const BED_UNDER = BED.top - 8;     // altura de baixo da estrutura da cama (o vão embaixo dela vai do chão até aqui)    // olho a 1,2 do colchão: bichinho pequeno numa cama gigante
 const camera = new BABYLON.UniversalCamera("cam", player.position.add(new BABYLON.Vector3(0, EYE, 0)), scene);
 camera.setTarget(new BABYLON.Vector3(0, BED.top + 6, 6));
 camera.fov = 1.15; camera.minZ = 0.03;
@@ -689,7 +834,7 @@ function sizzle() {
     const t = audio.currentTime, len = audio.sampleRate * 0.6, buf = audio.createBuffer(1, len, audio.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
     const n = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
-    f.type = "highpass"; f.frequency.value = 1500; g.gain.value = 0.15;
+    f.type = "highpass"; f.frequency.value = 1500; g.gain.value = 0.04;   // era 0.15: fornalha mais baixinha
     n.buffer = buf; n.connect(f).connect(g).connect(outNode()); n.start(t);
   } catch {}
 }
@@ -712,7 +857,7 @@ const dropBag = new BABYLON.TransformNode("dropBag", scene);
   add(BABYLON.MeshBuilder.CreateBox("bagFlap", { width: 0.7, height: 0.06, depth: 0.4 }, scene), 0, 0.85, -0.38, bagMat).rotation.x = -1.1;   // tampa aberta
   add(BABYLON.MeshBuilder.CreateBox("bagPocket", { width: 0.45, height: 0.3, depth: 0.1 }, scene), 0, 0.3, 0.27, strapMat);
   for (const x of [-0.22, 0.22]) add(BABYLON.MeshBuilder.CreateBox("bagStrap", { width: 0.08, height: 0.7, depth: 0.05 }, scene), x, 0.42, -0.25, strapMat);
-  dropBag.setEnabled(false); dropBag.scaling.setAll(0.65);
+  dropBag.setEnabled(false); dropBag.scaling.setAll(1.4);   // mochila no chão (fornalha e rato): estava pequenininha
 }
 const bagTop = new BABYLON.Vector3();
 const MOUTH_POS = new BABYLON.Vector3(FURNACE_POS.x - 4.3, 2.4, FURNACE_POS.z);
@@ -731,9 +876,9 @@ function updateDump(dt) {
   if (dumping) {
     // mochila no chão, entre você e a boca da fornalha
     const dx = MOUTH_POS.x - player.position.x, dz = MOUTH_POS.z - player.position.z, d = Math.hypot(dx, dz) || 1;
-    dropBag.position.set(player.position.x + dx / d * 1.6, 0, player.position.z + dz / d * 1.6);
+    dropBag.position.set(player.position.x + dx / d * 2.0, 0, player.position.z + dz / d * 2.0);
     dropBag.rotation.y = Math.atan2(dx, dz);
-    bagTop.set(dropBag.position.x, 0.55, dropBag.position.z);
+    bagTop.set(dropBag.position.x, 1.0, dropBag.position.z);
     dumpAcc += stat("dump") * dt;
     while (dumpAcc >= 1 && S.carrying > 0) {
       dumpAcc -= 1;
@@ -775,15 +920,69 @@ scene.onBeforeRenderObservable.add(() => {
   camera.setTarget(look);
   if (t >= 1) { zoomT = -1; menu = null; openMenu("shop"); }
 });
+// ---------- celular caído embaixo da cama: é a loja de upgrades (o PC agora é só cenário, com os vídeos) ----------
+// esquecido ali, em pé apoiado na parede da cabeceira (a outra parede, não a do rato): topo encostado na parede, base no chão, tela pro quarto
+const CELULAR = { x: -8, z: ROOM.z2, rot: 0.08, lean: 0.38 };    // lean = inclinação a partir da vertical (rad)
+const cellRoot = new BABYLON.TransformNode("cellRoot", scene); cellRoot.position.set(CELULAR.x, 0, CELULAR.z); cellRoot.rotation.y = CELULAR.rot;
+const cellMeshes = new Set();
+(() => {
+  const body = mat("#202227"), rim = mat("#8a8f98"), glass = mat("#0b0d12");
+  const add = (m, x, y, z, mt, sh = true) => { m.parent = cellRoot; m.position.set(x, y, z); m.material = mt; m.receiveShadows = true; if (sh) shadows.addShadowCaster(m); cellMeshes.add(m); return m; };
+  const B = (n, w, h, d, x, y, z, mt, sh) => add(BABYLON.MeshBuilder.CreateBox(n, { width: w, height: h, depth: d }, scene), x, y, z, mt, sh);
+  B("cellRim", 2.95, 0.26, 5.75, 0, 0.13, 0, rim);                 // aro metálico
+  B("cellBody", 2.85, 0.3, 5.65, 0, 0.15, 0, body);                // corpo
+  B("cellGlass", 2.75, 0.02, 5.55, 0, 0.31, 0, glass, false);      // vidro da frente
+  // tela acesa (fica visível no escuro embaixo da cama)
+  const dt = new BABYLON.DynamicTexture("cellTex", { width: 256, height: 448 }, scene, true);
+  const c = dt.getContext(); const g = c.createLinearGradient(0, 0, 0, 448); g.addColorStop(0, "#1b3a6b"); g.addColorStop(1, "#0d1a33");
+  c.fillStyle = g; c.fillRect(0, 0, 256, 448);
+  c.fillStyle = "#ffffff"; c.textAlign = "center"; c.font = "bold 38px sans-serif"; c.fillText("GioShop", 128, 150);
+  c.font = "90px sans-serif"; c.fillText("🛒", 128, 270); c.font = "26px sans-serif"; c.fillStyle = "#cfe0ff"; c.fillText("upgrades", 128, 320); dt.update();
+  const sm = new BABYLON.StandardMaterial("cellScreenMat", scene); sm.diffuseTexture = dt; sm.emissiveTexture = dt; sm.emissiveColor = new BABYLON.Color3(0.85, 0.85, 0.85); sm.specularColor = BABYLON.Color3.Black();
+  const scr = BABYLON.MeshBuilder.CreatePlane("cellScreen", { width: 2.45, height: 4.35 }, scene); scr.rotation.x = Math.PI / 2; add(scr, 0, 0.325, -0.05, sm, false);
+  B("cellHome", 0.75, 0.03, 0.28, 0, 0.33, 2.45, mat("#30333a"), false);       // botão de início
+  B("cellEar", 0.6, 0.03, 0.08, 0, 0.33, -2.5, mat("#050506"), false);        // alto-falante de cima
+  const cam = BABYLON.MeshBuilder.CreateCylinder("cellCam", { diameter: 0.16, height: 0.03, tessellation: 12 }, scene); add(cam, 0.55, 0.33, -2.5, mat("#050506"), false);
+  // inclina: tela virada pro quarto, topo (alto-falante) pra cima encostado na parede; depois encaixa base no chão e topo na parede
+  for (const sg of [1, -1]) {
+    cellRoot.rotation.set(sg * (Math.PI / 2 - CELULAR.lean), CELULAR.rot, 0); cellRoot.position.set(CELULAR.x, 10, CELULAR.z - 5);
+    cellRoot.computeWorldMatrix(true); const ear = BABYLON.Vector3.TransformCoordinates(new BABYLON.Vector3(0, 0, -2.5), cellRoot.getWorldMatrix());
+    if (ear.y > 10 && ear.z > CELULAR.z - 5) break;
+  }
+  let minY = Infinity, maxZ = -Infinity, minZ = Infinity;
+  for (const m of cellMeshes) { m.computeWorldMatrix(true); const b = m.getBoundingInfo().boundingBox; minY = Math.min(minY, b.minimumWorld.y); maxZ = Math.max(maxZ, b.maximumWorld.z); minZ = Math.min(minZ, b.minimumWorld.z); }
+  cellRoot.position.y -= minY; cellRoot.position.z -= maxZ - (CELULAR.z - 0.03);
+  solid(CELULAR.x - 1.6, CELULAR.x + 1.6, CELULAR.z - (maxZ - minZ) - 0.1, CELULAR.z);   // não dá pra atravessar o aparelho
+})();
+let cellAimT = -1, cellAimV = false;
+function aimingCell() {         // só mirando no celular, a até 7 de distância
+  const now = performance.now(); if (now - cellAimT < 40) return cellAimV;
+  cellAimT = now; cellAimV = false;
+  if (pmode !== "floor") return false;
+  const hit = scene.pickWithRay(new BABYLON.Ray(camera.position, camera.getDirection(BABYLON.Axis.Z), 7), m => cellMeshes.has(m));
+  cellAimV = !!(hit && hit.hit); return cellAimV;
+}
+const nearCell = () => pmode === "floor" && aimingCell();
+function openCellShop() { releaseKeys(); mouseHeld = false; dumping = false; openMenu("shop"); }
 // ---------- telefone (a cobrança por engano) ----------
 // toca de vez em quando (chance por pegada) e trava tudo até atender e ouvir a ligação inteira
-const PH = { x: DX - 11, z: DZ - 42 };                 // no chão, à direita do PC (de quem olha pro monitor), do tamanho do jogador
+const PH = { x: NX, z: NZ - 1, y: NIGHT_TOP };              // em cima do criado-mudo (no tampo de vidro)
+const PH_SCALE = 1.6;                                   // um pouco maior que antes
 const PHONE_CHANCE = 0.01, PHONE_CALL = 20, PHONE_CONT = 2;   // 1% por pegada · ligação de 20 s · ferramenta contínua rola a cada 2 s
 const PHONE_TXT = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.";
 const phone = { st: "idle", t: 0, ringT: 0, syl: 0, cont: 0 };
 const phoneBusy = () => phone.st !== "idle";
-const nearPhone = () => pmode === "floor" && Math.hypot(player.position.x - PH.x, player.position.z - PH.z) < 3.4;
-const phoneRoot = new BABYLON.TransformNode("phoneRoot", scene); phoneRoot.position.set(PH.x, 0, PH.z);
+// atende só em cima do criado-mudo, perto do telefone e mirando nele
+let phAimT = -1, phAimV = false;
+function aimingPhone() {
+  const now = performance.now(); if (now - phAimT < 40) return phAimV;
+  phAimT = now; phAimV = false;
+  const hit = scene.pickWithRay(new BABYLON.Ray(camera.position, camera.getDirection(BABYLON.Axis.Z), 6), m => { for (let q = m.parent; q; q = q.parent) if (q === phoneRoot) return true; return false; });
+  phAimV = !!(hit && hit.hit); return phAimV;
+}
+const nearPhone = () => pmode === "floor" && onTop === NIGHT_SOLID && Math.hypot(player.position.x - PH.x, player.position.z - PH.z) < 7 && aimingPhone();
+solid(PH.x - 1.6, PH.x + 1.6, PH.z - 1.3, PH.z + 1.3, undefined, PH.y + 1.9, PH.y);   // o telefone é sólido em cima do criado-mudo
+const phoneRoot = new BABYLON.TransformNode("phoneRoot", scene); phoneRoot.position.set(PH.x, PH.y, PH.z); phoneRoot.scaling.setAll(PH_SCALE); phoneRoot.rotation.y = -Math.PI / 2;   // teclado virado pro quarto, igual às gavetas
 const phoneLamp = mat("#3a0a0a");
 let phoneHandset;
 (() => {
@@ -799,7 +998,6 @@ let phoneHandset;
   part(BABYLON.MeshBuilder.CreateBox("phe1", { width: 0.4, height: 0.5, depth: 0.5 }, scene), 0, 0, 0.78);
   part(BABYLON.MeshBuilder.CreateBox("phe2", { width: 0.4, height: 0.5, depth: 0.5 }, scene), 0, 0, -0.78);
   const lamp = BABYLON.MeshBuilder.CreateSphere("phLamp", { diameter: 0.2, segments: 8 }, scene); add(lamp, -0.55, 0.78, 0.8, phoneLamp);
-  solid(PH.x - 0.9, PH.x + 0.9, PH.z - 1.2, PH.z + 1.2);
 })();
 // avisos na tela: faixa em cima do alerta, balão de texto embaixo, 📞 flutuando em cima do aparelho
 const phoneTag = document.createElement("div"); phoneTag.id = "phoneTag"; document.getElementById("statusCol").appendChild(phoneTag);
@@ -807,7 +1005,7 @@ const phoneMark = document.createElement("div"); phoneMark.id = "phoneMark"; pho
 const phoneBubble = document.createElement("div"); phoneBubble.id = "phoneBubble";
 phoneBubble.innerHTML = `<div class="who">📞 Alô?</div><div class="txt"></div><div class="bar"><i></i></div>`; document.body.appendChild(phoneBubble);
 const phoneTxt = phoneBubble.querySelector(".txt"), phoneBar = phoneBubble.querySelector(".bar i");
-const PHONE_MARK_POS = new BABYLON.Vector3(PH.x, 4.2, PH.z);
+const PHONE_MARK_POS = new BABYLON.Vector3(PH.x, PH.y + 4.5, PH.z);
 function phoneCtx() { audio = audio || new AudioContext(); return audio; }
 function phoneBell() {                                  // "trrrrring": dois tons alternando rápido
   try {
@@ -837,8 +1035,8 @@ function phoneBla() {                                   // uma "sílaba" de murm
 function phoneRing(force = false) {          // force: só o botão de teste (ignora dívida paga)
   if ((S.lv.debt > 0 && !force) || phone.st !== "idle" || S.over || gioPhase !== "away") return;
   phone.st = "ring"; phone.t = 0; phone.ringT = 0;
-  dumping = false; healing = false; mouseHeld = false;     // larga tudo o que estava fazendo
-  toast("📞 O telefone tá tocando! Vai atender, ele fica ao lado do PC do Giobozo", "bad");
+  dumping = false; healing = false; mouseHeld = false; selling = false; taking = false;     // larga tudo o que estava fazendo
+  toast("📞 O telefone tá tocando! Vai atender, ele fica em cima do criado-mudo", "bad");
 }
 const phoneRoll = () => { if (Math.random() < PHONE_CHANCE) phoneRing(); };
 function phoneContinuous(sec) { phone.cont += sec; while (phone.cont >= PHONE_CONT) { phone.cont -= PHONE_CONT; phoneRoll(); } }   // ímã/aspirador: uma chance a cada 2 s puxando faca
@@ -847,7 +1045,7 @@ function phoneHangUp() { phone.st = "idle"; phone.t = 0; toast("📞 Chamada enc
 function updatePhone(dt) {
   const ring = phone.st === "ring", call = phone.st === "call";
   phoneTag.classList.toggle("on", ring || call);
-  if (ring) phoneTag.textContent = nearPhone() ? "📞 Tocando! Aperta E pra atender" : "📞 Telefone tocando! Vai atender (ao lado do PC)";
+  if (ring) phoneTag.textContent = nearPhone() ? "📞 Tocando! Aperta E pra atender" : "📞 Telefone tocando! Vai atender (em cima do criado-mudo)";
   else if (call) phoneTag.textContent = `📞 Na ligação... ${Math.max(0, Math.ceil(PHONE_CALL - phone.t))}s`;
   phoneBubble.classList.toggle("on", call);
   let wob = 0;
@@ -866,11 +1064,159 @@ function updatePhone(dt) {
       if (phone.t >= PHONE_CALL) phoneHangUp();
     }
   }
-  phoneRoot.rotation.z = wob * 0.035; phoneRoot.position.y = Math.abs(wob) * 0.05;
+  phoneRoot.rotation.z = wob * 0.035; phoneRoot.position.y = PH.y + Math.abs(wob) * 0.05;
   phoneHandset.position.y = 0.95 + (ring ? Math.abs(Math.sin(phone.t * 48 + 1)) * 0.07 : call ? 0.25 : 0);
   const mp = ring ? projectTo(PHONE_MARK_POS) : null;
   phoneMark.style.display = mp && !mp.behind ? "block" : "none";
   if (mp) { phoneMark.style.left = mp.x + "px"; phoneMark.style.top = mp.y + Math.sin(performance.now() / 120) * 6 + "px"; }
+}
+
+// ---------- barras de aço e o rato mafioso (a fornalha entrega barras, o rato troca por dinheiro) ----------
+const RAT_RATE = 1;             // 1 de valor de barra = 1 de dinheiro (o Raphael ainda vai balancear a economia)
+const TRAY_POS = new BABYLON.Vector3(FURNACE_POS.x - 0.5, 0, FURNACE_POS.z + 6);     // bandeja na porta do lado esquerdo da fornalha
+const RAT_X = ROOM.x1;          // o buraco fica na parede do armário, embaixo da cama
+const steelMat = mat("#aab4c0"); steelMat.specularColor = new BABYLON.Color3(0.7, 0.7, 0.75);
+const woodMat = mat("#8a5a2b"), woodDark = mat("#5e3b1a");
+let trayPlate;
+{ // porta de saída da fornalha (lado esquerdo, olhando de frente pra boca) + bandeja
+  box("outDoor", 3.2, 3.2, 0.25, FURNACE_POS.x - 0.5, 2.2, FURNACE_POS.z + 3.05, mat("#17171b"), false);
+  box("outSlit", 2.2, 0.35, 0.3, FURNACE_POS.x - 0.5, 1.2, FURNACE_POS.z + 3.1, mat("#ff7a2a", "#ff5a1f"), false);
+  trayPlate = box("outTray", 4.4, 0.35, 3.2, TRAY_POS.x, 0.18, TRAY_POS.z, mat("#5b6068"));
+}
+const trayBars = [];
+const BARS_PER_VISUAL = 50, TRAY_MAX = 96;     // cada barra desenhada na bandeja vale 50 barras de verdade (arredonda pra cima: com 1 já aparece 1)
+for (let i = 0; i < TRAY_MAX; i++) {
+  const col = i % 4, row = Math.floor(i / 4) % 2, layer = Math.floor(i / 8);
+  const b = box("trayBar", 0.85, 0.3, 1.35, TRAY_POS.x + (col - 1.5) * 1.0, 0.5 + layer * 0.32, TRAY_POS.z + (row - 0.5) * 1.55, steelMat, false);
+  b.isVisible = false; trayBars.push(b);
+}
+solid(TRAY_POS.x - 2.5, TRAY_POS.x + 2.5, TRAY_POS.z - 1.9, TRAY_POS.z + 1.9);     // a bandeja e a pilha de barras são físicas: não dá pra atravessar
+// buraco em semicírculo na parede, embaixo da cama, com o rato atrás da mesa
+const ratRim = BABYLON.MeshBuilder.CreateDisc("ratRim", { radius: 7.2, arc: 0.5, tessellation: 40 }, scene);
+ratRim.rotation.y = Math.PI / 2; ratRim.position.set(RAT_X + 0.08, 0.01, 0); ratRim.material = mat("#5a4332"); ratRim.material.backFaceCulling = false;
+const ratHole = BABYLON.MeshBuilder.CreateDisc("ratHole", { radius: 6.3, arc: 0.5, tessellation: 40 }, scene);
+ratHole.rotation.y = Math.PI / 2; ratHole.position.set(RAT_X + 0.14, 0.02, 0); ratHole.material = mat("#0a0709", "#120a0d"); ratHole.material.backFaceCulling = false;
+const ratRoot = new BABYLON.TransformNode("ratRoot", scene); ratRoot.position.set(RAT_X + 3.3, 0, 0); ratRoot.scaling.setAll(0.5);   // rato do tamanho certo pra mesa baixa (o jogador é minúsculo)
+{ // o rato: sobretudo, gravata, chapéu de mafioso, óculos escuros e charuto (olha pra +x, pro jogador)
+  const fur = mat("#8f8c96"), pink = mat("#e9a3b4"), coat = mat("#23232b"), white = mat("#f2f2f0"), blk = mat("#0b0b0e"), hatM = mat("#17171c"), band = mat("#7a1f1f");
+  const put = (m, x, y, z, mt) => { m.parent = ratRoot; m.position.set(x, y, z); m.material = mt; shadows.addShadowCaster(m); return m; };
+  const cyl = (d1, d2, h, x, y, z, mt) => put(BABYLON.MeshBuilder.CreateCylinder("rat", { diameterTop: d1, diameterBottom: d2, height: h, tessellation: 20 }, scene), x, y, z, mt);
+  const sph = (d, sx, sy, sz, x, y, z, mt) => { const m = put(BABYLON.MeshBuilder.CreateSphere("rat", { diameter: d, segments: 12 }, scene), x, y, z, mt); m.scaling.set(sx, sy, sz); return m; };
+  const bx = (w, h, d, x, y, z, mt) => put(BABYLON.MeshBuilder.CreateBox("rat", { width: w, height: h, depth: d }, scene), x, y, z, mt);
+  cyl(2.6, 3.8, 4.6, 0, 2.3, 0, coat);                       // sobretudo
+  bx(0.14, 2.5, 0.95, 1.42, 3.35, 0, white);                  // camisa
+  bx(0.2, 1.9, 0.3, 1.46, 3.05, 0, band);                     // gravata vermelha
+  for (const z of [-0.75, 0.75]) bx(0.16, 2.4, 0.6, 1.4, 3.4, z, mat("#34343f")).rotation.x = z > 0 ? -0.18 : 0.18;   // lapelas
+  sph(2.7, 1.1, 1, 0.95, 0, 5.7, 0, fur);                      // cabeça
+  const sn = cyl(0.2, 1.2, 1.6, 1.85, 5.55, 0, fur); sn.rotation.z = -Math.PI / 2;     // focinho
+  sph(0.5, 1, 1, 1, 2.65, 5.55, 0, pink);                      // nariz
+  for (const z of [-1.15, 1.15]) { sph(1.5, 0.35, 1, 1, -0.1, 6.9, z, fur); sph(1.0, 0.3, 0.8, 0.8, 0.05, 6.9, z, pink); }   // orelhas
+  bx(0.25, 0.5, 2.1, 1.45, 6.05, 0, blk);                      // óculos escuros
+  for (const z of [-0.6, 0.6]) bx(0.3, 0.6, 0.8, 1.48, 6.0, z, blk);
+  cyl(3.9, 3.9, 0.14, 0, 6.85, 0, hatM);                       // aba do chapéu
+  cyl(2.2, 2.5, 1.25, 0, 7.5, 0, hatM);                        // copa
+  cyl(2.55, 2.55, 0.3, 0, 7.0, 0, band);                       // fita
+  const cg = cyl(0.28, 0.28, 1.5, 2.3, 5.1, 0.45, mat("#6b4423")); cg.rotation.z = -Math.PI / 2 + 0.25;   // charuto
+  sph(0.32, 1, 1, 1, 3.05, 5.3, 0.45, mat("#ff4d1f", "#ff4d1f"));   // brasa
+  for (const z of [-1.5, 1.5]) { const a = cyl(0.7, 0.8, 2.6, 1.8, 3.5, z, coat); a.rotation.z = -1.4; sph(0.8, 1, 0.8, 1, 3.05, 3.4, z, pink); }   // braços e patinhas na mesa
+  const tail = cyl(0.25, 0.4, 3.2, -1.6, 0.5, 1.7, pink); tail.rotation.x = 1.4;     // rabo
+}
+// mesa de madeira comprida na frente do rato, com pilhas de barras de aço
+const RAT_TABLE_X = RAT_X + 5.1;
+const TABLE_TOP = 1.7;       // baixinha, pra quem tem 1,7 de altura enxergar as barras em cima
+box("ratTable", 2.4, 0.3, 13, RAT_TABLE_X, TABLE_TOP - 0.15, 0, woodMat);
+for (const [dx, dz] of [[-0.95, -6.1], [0.95, -6.1], [-0.95, 6.1], [0.95, 6.1]]) box("ratTableLeg", 0.3, TABLE_TOP - 0.3, 0.3, RAT_TABLE_X + dx, (TABLE_TOP - 0.3) / 2, dz, woodDark);
+box("ratTableFront", 0.12, TABLE_TOP - 0.3, 13, RAT_TABLE_X + 1.15, (TABLE_TOP - 0.3) / 2 + 0.15, 0, woodDark);   // tábua da frente: esconde as pernas do rato
+[3, 2, 3, 3, 2, 3].forEach((h, k) => { for (let l = 0; l < h; l++) for (const dz of [-0.28, 0.28]) box("tableBar", 0.85, 0.24, 0.5, RAT_TABLE_X + (k % 2 ? 0.25 : -0.25), TABLE_TOP + 0.12 + l * 0.25, -5.75 + k * 2.3 + dz, steelMat, false); });
+solid(RAT_TABLE_X - 1.4, RAT_TABLE_X + 1.4, -6.8, 6.8);
+const ratLamp = new BABYLON.PointLight("ratLamp", new BABYLON.Vector3(RAT_X + 8, 8, 0), scene);
+ratLamp.diffuse = new BABYLON.Color3(1, 0.82, 0.55); ratLamp.intensity = 0.9; ratLamp.range = 46;
+let trayAimT = -1, trayAimV = false;
+const OCCLUDERS = new Set(["furnace", "outDoor", "outSlit", "chim"]);
+function aimingTray() {         // só vale mirando na bandeja ou numa barra dela, a até 7 de distância (a porta e a fornalha tapam a mira)
+  const now = performance.now(); if (now - trayAimT < 40) return trayAimV;
+  trayAimT = now; trayAimV = false;
+  if (pmode !== "floor") return false;
+  const hit = scene.pickWithRay(new BABYLON.Ray(camera.position, camera.getDirection(BABYLON.Axis.Z), 7),
+    m => m === trayPlate || (m.name === "trayBar" && m.isVisible) || OCCLUDERS.has(m.name));
+  trayAimV = !!(hit && hit.hit && hit.pickedMesh && (hit.pickedMesh === trayPlate || hit.pickedMesh.name === "trayBar")); return trayAimV;
+}
+// pegar as barras: só mirando na bandeja ou numa barra dela. Na porta da fornalha (de onde elas saem) e na boca não pega.
+const nearTray = () => pmode === "floor" && !nearFurnace() && aimingTray();
+const nearRat = () => pmode === "floor" && player.position.x > RAT_TABLE_X + 1.4 && player.position.x < RAT_TABLE_X + 9 && Math.abs(player.position.z) < 7;
+const sellBag = dropBag.clone("sellBag"); sellBag.setEnabled(false);       // a mochila vai pro chão, entre você e a mesa do rato, igual na fornalha
+const steelFlyBase = BABYLON.MeshBuilder.CreateBox("steelFly", { width: 0.85, height: 0.3, depth: 1.35 }, scene); steelFlyBase.material = steelMat; steelFlyBase.isVisible = false;
+const toRat = [], sellTop = new BABYLON.Vector3(), ratTarget = new BABYLON.Vector3();
+const SELL_MIN_RATE = 20, SELL_MAX_TIME = 6;      // barras/s no mínimo; e nenhuma venda passa de 6 s, por mais barras que você leve
+let sellRate = SELL_MIN_RATE;
+let selling = false, sellAcc = 0, sellGain = 0, sellPopT = 0, sellSnd = 0, ratT = 0;
+const TAKE_MIN_RATE = 25, TAKE_MAX_TIME = 6;     // barras/s no mínimo; e nenhuma retirada passa de 6 s, por maior que seja a bandeja
+let taking = false, takeAcc = 0, takeGot = 0, takePopT = 0, takeSnd = 0, takeRate = TAKE_MIN_RATE;
+const TRAY_TOP = new BABYLON.Vector3(TRAY_POS.x, 0.9, TRAY_POS.z);
+function takeSteel() {            // E na bandeja: vai pegando as barras prontas aos poucos (fica perto da bandeja)
+  if (taking) return;
+  if (S.trayN <= 0) { if (hintT <= 0) { toast("🔩 Nenhuma barra pronta — derrete facas na fornalha", ""); hintT = 1.5; } return; }
+  taking = true; takeAcc = 1; takeGot = 0; takePopT = 0;
+  takeRate = Math.max(TAKE_MIN_RATE, S.trayN / TAKE_MAX_TIME);      // velocidade constante durante a retirada, calculada pelo tamanho da pilha na hora
+}
+function updateTaking(dt) {
+  if (taking && (!nearTray() || S.trayN <= 0)) {
+    if (S.trayN <= 0 && takeGot > 0) pop(`+${fmt(takeGot)} 🔩`);
+    taking = false; takeGot = 0;
+  }
+  if (!taking) return;
+  takeAcc += takeRate * dt; takeSnd -= dt; takePopT -= dt;
+  let any = false;
+  while (takeAcc >= 1 && S.trayN > 0) {
+    takeAcc -= 1; any = true;
+    const v = S.trayV / S.trayN; S.trayN -= 1; S.trayV = S.trayN > 0 ? S.trayV - v : 0;
+    S.steelN += 1; S.steelV += v; takeGot += 1;
+  }
+  if (any) reachTo(TRAY_TOP);
+  if (takeSnd <= 0) { takeSnd = 0.15; shing(0.5 + Math.random() * 0.2); }
+  if (takePopT <= 0 && takeGot > 0) { takePopT = 0.6; pop(`+${fmt(takeGot)} 🔩`); }
+}
+function startSelling() {         // E no rato: despeja as barras na mesa dele, uma por uma, como na fornalha
+  if (selling) return;
+  if (S.steelN <= 0) { if (hintT <= 0) { toast("🐀 Traz barras de aço! Elas saem pela porta do lado da fornalha", ""); hintT = 1.8; } return; }
+  selling = true; sellAcc = 1; sellGain = 0; sellPopT = 0;
+  sellRate = Math.max(SELL_MIN_RATE, S.steelN / SELL_MAX_TIME);      // velocidade constante durante a venda, calculada pelo que você leva na hora
+}
+function updateSelling(dt) {
+  ratT += dt;
+  const shown = Math.min(TRAY_MAX, Math.ceil(S.trayN / BARS_PER_VISUAL)); trayBars.forEach((b, i) => b.isVisible = i < shown);
+  if (selling && (!nearRat() || S.steelN <= 0)) {
+    if (S.steelN <= 0 && sellGain > 0) toast(`🐀 Vendido! +${fmtMoney(sellGain)} de dinheiro`, "good");
+    selling = false; sellGain = 0;
+  }
+  ratRoot.position.y = selling ? Math.abs(Math.sin(ratT * 12)) * 0.12 : 0;
+  ratRoot.rotation.z = selling ? Math.sin(ratT * 6) * 0.03 : 0;
+  sellBag.setEnabled(selling);
+  if (selling) {
+    ratTarget.set(RAT_TABLE_X + 0.4, TABLE_TOP + 0.35, BABYLON.Scalar.Clamp(player.position.z, -4.6, 4.6));
+    const dx = ratTarget.x - player.position.x, dz = ratTarget.z - player.position.z, d = Math.hypot(dx, dz) || 1;
+    sellBag.position.set(player.position.x + dx / d * 2.0, 0, player.position.z + dz / d * 2.0); sellBag.rotation.y = Math.atan2(dx, dz);
+    sellTop.set(sellBag.position.x, 1.0, sellBag.position.z);
+  }
+  for (let i = toRat.length - 1; i >= 0; i--) {       // barras voando em arco da mochila até a mesa do rato
+    const f = toRat[i]; f.t += dt * 2.4; const t = Math.min(1, f.t);
+    BABYLON.Vector3.LerpToRef(f.from, f.to, t, f.position); f.position.y += Math.sin(t * Math.PI) * 2.2; f.rotation.z += dt * 9;
+    if (t >= 1) { f.dispose(); toRat.splice(i, 1); }
+  }
+  if (!selling) return;
+  sellAcc += sellRate * dt; sellSnd -= dt; sellPopT -= dt;
+  while (sellAcc >= 1 && S.steelN > 0) {
+    sellAcc -= 1;
+    const v = S.steelV / S.steelN; S.steelN -= 1; S.steelV = S.steelN > 0 ? S.steelV - v : 0;
+    S.bars += v * RAT_RATE; sellGain += v * RAT_RATE;
+    if (toRat.length < 40) {
+      const f = steelFlyBase.createInstance("sf"); f.isVisible = true; f.scaling.setAll(0.6); f.position.copyFrom(sellTop); f.from = sellTop.clone();
+      f.to = ratTarget.clone(); f.to.z += (Math.random() - 0.5) * 1.6; f.rotation.set(0, Math.random() * 3, 0); f.t = 0; toRat.push(f);
+    }
+    reachTo(sellTop);
+  }
+  if (sellSnd <= 0) { sellSnd = 0.12; shing(1.7 + Math.random() * 0.6); }
+  if (sellPopT <= 0 && sellGain > 0) { sellPopT = 0.5; pop(`+${fmtMoney(sellGain)} 💰`); }
 }
 
 // ---------- vida da mão (cortes) ----------
@@ -904,15 +1250,18 @@ function updateHeal(dt) {
 
 function handGrab() {
   if (S.over || menu) return;
-  if (S.lv.climb >= 2 && (nearRopeTop() || nearRopeBottom())) { callElevator(nearRopeBottom()); grabCd = 9; return; }
+  if (pmode === "plat") { elev.ride = true; elev.wantUp = false; elev.pending = false; elev.target = 0; pmode = "elev"; grabCd = 9; return; }   // na plataforma lá em cima: E desce de novo
+  if (climbHas.elev() && (nearRopeTop() || nearRopeBottom())) { callElevator(nearRopeBottom()); grabCd = 9; return; }
   if (nearTele()) { teleport(); grabCd = 9; return; }
   if (phoneBusy()) {            // telefone tocando/na ligação: nada de trabalhar
     if (phone.st === "ring" && nearPhone()) { phoneAnswer(); grabCd = 1; }
-    else if (phone.st === "ring" && hintT <= 0) { toast("📞 Atende o telefone primeiro! Ele fica ao lado do PC do Giobozo", "bad"); hintT = 1.5; }
+    else if (phone.st === "ring" && hintT <= 0) { toast("📞 Atende o telefone primeiro! Ele fica em cima do criado-mudo", "bad"); hintT = 1.5; }
     return;
   }
+  if (nearTray()) { takeSteel(); grabCd = 9; return; }
+  if (nearRat()) { startSelling(); grabCd = 9; return; }
   if (nearKit() && !hasGlove()) { if (S.handHp < handMax()) healing = true; else if (hintT <= 0) { toast("✋ A mão tá inteira", ""); hintT = 1.5; } grabCd = 9; return; }
-  if (nearPC()) { zoomToMonitor(); return; }
+  if (nearCell()) { openCellShop(); return; }
   if (nearFurnace()) { depositFurnace(); grabCd = 9; return; }   // E na fornalha entrega (segurar não repete)
   if (S.carrying >= stat("capacity")) { if (hintT <= 0) { toast("🎒 Mochila cheia! Leva pra fornalha 🔥", "bad"); hintT = 1.5; } return; }
   if (!hasGlove() && S.handHp <= 0) { if (hintT <= 0 && aimedColumn(stat("reach"))) { toast("🩸 Mão sem vida! Vai no kit do criado-mudo se curar 🩹", "bad"); hintT = 1.5; } return; }   // o aviso só aparece mirando numa faca
@@ -941,7 +1290,7 @@ function updateFurnaceTag(dt) {
   ftag.style.display = p.behind ? "none" : "block";
   ftag.style.left = p.x + "px"; ftag.style.top = p.y + "px";
   ftag.classList.toggle("on", q > 0);
-  ftN.textContent = q > 0 ? `🔥 ${fmt(q)} faca${q > 1 ? "s" : ""} derretendo` : "Fornalha vazia";
+  ftN.textContent = (q > 0 ? `🔥 ${fmt(q)} faca${q > 1 ? "s" : ""} derretendo` : "Fornalha vazia") + (S.trayN > 0 ? ` · 🔩 ${fmt(S.trayN)} pronta${S.trayN > 1 ? "s" : ""}` : "");
   ftFill.style.width = (q > 0 ? Math.min(1, S.meltAcc) * 100 : 0) + "%";
   // fumaça na chaminé enquanto queima
   if (q > 0 && (puffT -= dt) <= 0 && puffs.length < 14) {
@@ -969,7 +1318,7 @@ function hiss() {   // "tsss" baixinho quando uma faca vira barra
     const t = audio.currentTime, len = audio.sampleRate * 0.3, buf = audio.createBuffer(1, len, audio.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2);
     const n = audio.createBufferSource(), g = audio.createGain(), f = audio.createBiquadFilter();
-    f.type = "highpass"; f.frequency.value = 3000; g.gain.value = 0.05;
+    f.type = "highpass"; f.frequency.value = 3000; g.gain.value = 0.015;   // era 0.05
     n.buffer = buf; n.connect(f).connect(g).connect(outNode()); n.start(t);
   } catch {}
 }
@@ -1293,8 +1642,7 @@ function nearestColumn(reach) {
 }
 function foundRare(t) {
   const kt = KTYPES[t];
-  const txt = t === 3 ? "✨ FACA DOURADA! vale 5x ✨" : t === 2 ? "🟣 Faca roxa! vale 3x" : "🔵 Faca azul! vale 2x";
-  toast(txt, "rare r" + t);
+  // sem pop-up de raridade (pedido do Raphael); fica só o brilho da faca e o som da dourada
   if (t === 3) { shing(1.6); setTimeout(() => shing(2), 90); }
 }
 function grabKnives(n, reach, manual = false) {
@@ -1364,6 +1712,50 @@ function newRun() {                 // nova noite: zera tudo, menos os bônus da
   save(); resetting = true; localStorage.removeItem(BED_KEY); location.reload();
 }
 
+// ---------- chuva de facas (recompensa da Kick): devolve 5% de 1 milhão pra cama ----------
+// Devolve pra cama até ela voltar a 1.000.000 (o limite é só a cama) e desconta do "derretidas" (sem ficar negativo).
+// Caem só facas comuns, espalhadas pela cama toda (mais onde já tinha monte); as de cima caem do teto de verdade.
+const RAIN_PCT = 0.05;
+function rainKnives(user = "chat") {
+  const room = GOAL - knivesOnBed();          // o limite é só a cama: ela nunca passa de 1.000.000 (o que está na mochila ou na fornalha não conta)
+  const want = Math.max(0, Math.min(Math.floor(GOAL * RAIN_PCT), room));
+  if (want <= 0) { toast(`☔ ${user} resgatou Chuva de facas — mas a cama já está cheia!`, "chat"); return 0; }
+  const w = new Float64Array(NC); let wsum = 0;
+  for (let c = 0; c < NC; c++) { const m = moundWeight(c); w[c] = m > 0 && cnt[c] < edgeCap(c) ? 0.08 + m : 0; wsum += w[c]; }
+  const add = new Int32Array(NC); let left = want;
+  for (let round = 0; round < 30 && left > 0 && wsum > 0; round++) {        // reparte pelo peso, respeitando o limite de cada coluna
+    let placed = 0;
+    for (let c = 0; c < NC; c++) {
+      if (!w[c]) continue;
+      const room = edgeCap(c) - cnt[c] - add[c]; if (room <= 0) { wsum -= w[c]; w[c] = 0; continue; }
+      const m = Math.min(room, Math.round(w[c] / wsum * left)); add[c] += m; placed += m;
+    }
+    left -= placed;
+    if (!placed) { for (let c = 0; c < NC && left > 0; c++) if (w[c] && edgeCap(c) - cnt[c] - add[c] > 0) { add[c]++; left--; } }
+  }
+  const got = want - Math.max(0, left);
+  if (got <= 0) return 0;
+  const old = new Int32Array(NC);
+  for (let c = 0; c < NC; c++) { old[c] = cnt[c]; if (add[c]) { cnt[c] += add[c]; for (let i = 0; i < add[c]; i++) kt[c].push(0); } }
+  for (let c = 0; c < NC; c++) {
+    if (!add[c]) continue;
+    const s0 = needStart(c);
+    if (s0 > visStart[c]) {                                   // o que ficou soterrado vira miolo (não precisa mais ser desenhado)
+      const keep = [];
+      for (const r of recs[c]) { if (r.k < s0) freeRec(r); else keep.push(r); }
+      recs[c] = keep; visStart[c] = s0;
+    }
+    for (let k = Math.max(old[c], visStart[c]); k < cnt[c]; k++) {   // as novas, do teto pra baixo
+      const r = newRec(c, k, colTop(c) + 18 + Math.random() * 45); recs[c].push(r); dropTo(r);
+    }
+  }
+  for (let c = 0; c < NC; c++) if (add[c]) { shadeCol(c); for (const n of neighbors(c)) if (n >= 0) shadeCol(n); }
+  bedTotal += got; S.total = Math.max(0, S.total - got); bedDirty = true; coreDirty = true; updateCore();
+  for (let i = 0; i < 14; i++) setTimeout(() => shing(0.7 + Math.random() * 0.9), 300 + i * 160 + Math.random() * 120);
+  toast(`☔ ${user} resgatou Chuva de facas! +${got.toLocaleString("pt-BR")} facas na cama`, "chat");
+  saveProgress();
+  return got;
+}
 // chat (simulado por enquanto; depois liga no chat da Kick)
 // comandos do chat: por enquanto só !lentidão (o boneco fica lento por um tempo)
 const SLOW_TIME = 10, SLOW_MULT = 0.4;
@@ -1371,13 +1763,14 @@ let slowT = 0, slowBy = "";
 function chatCommand(cmd, user = "chat") {
   if (S.over) return;
   if (cmd === "manstre") { canQueue.push(user); return; }
+  if (cmd === "chuva") { rainKnives(user); return; }
   if (cmd === "lentidao") {
     slowT = SLOW_TIME; slowBy = user;
     toast(`🐢 ${user} resgatou Lentidão — você ficou lento por ${SLOW_TIME}s!`, "chat");
   }
 }
 // ---------- lata Manstre (boost raro): atravessou, pegou ----------
-const BOOST_TIME = 20, BOOST_MULT = 2;            // 2× velocidade de andar/correr e 2× ritmo de coleta
+const BOOST_TIME = 20, BOOST_MULT = 2;            // 2× velocidade de andar/correr, de voar de jetpack e 2× ritmo de coleta
 let boostT = 0, boostBy = "";
 const cans = [], canQueue = [];            // latas no jogo e resgates do chat esperando um lugar livre perto de você
 const grabCdNow = () => GRAB_CD / (boostT > 0 ? BOOST_MULT : 1);
@@ -1521,12 +1914,13 @@ window.addEventListener("keydown", e => {
   if (menu) return;
   keys[e.key.toLowerCase()] = true;
   if (e.key.toLowerCase() === "e" && !e.repeat) { grabCd = grabCdNow(); handGrab(); }
-  if (e.key === " " && !e.repeat) toggleRope();
+  if (e.key === " " && !e.repeat) { jetArm = ((pmode === "floor" || pmode === "bed" || pmode === "plat") && jumpH > 0.05) || pmode === "fall"; toggleRope(); }
   if (TEST && e.key === "1") chatCommand("lentidao");
-  if (TEST && e.key === "3") phoneRing(true);   // teste: faz o telefone tocar
+  if (TEST && e.key === "3") phoneRing(true);
+  if (TEST && e.key === "4") chatCommand("chuva", "teste");   // teste: chuva de facas   // teste: faz o telefone tocar
   if (TEST && e.key === "2") spawnCan("teste");   // teste: faz a lata aparecer já   // atalho só no teste
 });
-window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
+window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; if (e.key === " ") { jetArm = false; jetLock = false; } });
 // se o jogo perde o foco (Esc, clique fora, alt-tab), solta todas as teclas pra ele não andar sozinho
 const releaseKeys = () => { for (const k in keys) keys[k] = false; };
 window.addEventListener("blur", releaseKeys);
@@ -1542,7 +1936,7 @@ const GRAB_CD = 0.4; let grabCd = 0;
 const nearRopeTop = () => pmode === "bed" && player.position.x > BED.w / 2 - 3 && Math.abs(player.position.z - ROPE_Z) < 3;
 const nearRopeBottom = () => pmode === "floor" && Math.hypot(player.position.x - (BED.w / 2 + 2), player.position.z - ROPE_Z) < 3;
 // Espaço longe da corda = pulo
-function jump() { if ((pmode === "bed" || pmode === "floor") && jumpH <= 0.01) { jumpV = 7; jumpH = 0.001; } }
+function jump() { if ((pmode === "bed" || pmode === "floor" || pmode === "plat") && jumpH <= 0.01) { jumpV = 7; jumpH = 0.001; } }
 function updateJump(dt) {
   if (jumpH <= 0 && jumpV <= 0) return;
   jumpV -= 22 * dt; jumpH = Math.max(0, jumpH + jumpV * dt);
@@ -1554,10 +1948,17 @@ function digTarget() {
   const cx = BABYLON.Scalar.Clamp(x, -BED.w / 2 + 1.5, BED.w / 2 - 1.5), cz = BABYLON.Scalar.Clamp(z, -BED.l / 2 + 1.5, BED.l / 2 - 1.5);
   return new BABYLON.Vector3(cx, Math.max(BED.top, colTop(cellAt(cx, cz))) + 0.55, cz);
 }
-const nearTramp = () => pmode === "floor" && S.lv.climb >= 4 && Math.hypot(player.position.x - TRAMP_POS.x, player.position.z - TRAMP_POS.z) < 2;
-const nearTele = () => pmode === "floor" && S.lv.climb >= 5 && Math.hypot(player.position.x - TELE_POS.x, player.position.z - TELE_POS.z) < 2.2;
+const nearTramp = () => pmode === "floor" && climbHas.tramp() && Math.hypot(player.position.x - TRAMP_POS.x, player.position.z - TRAMP_POS.z) < 2;
+const nearTele = () => pmode === "floor" && climbHas.tele() && Math.hypot(player.position.x - TELE_POS.x, player.position.z - TELE_POS.z) < 2.2;
 const nearBedSide = () => pmode === "floor" && (Math.abs(player.position.x) > BED.w / 2 || Math.abs(player.position.z) > BED.l / 2) && Math.abs(player.position.x) < BED.w / 2 + 3.5 && Math.abs(player.position.z) < BED.l / 2 + 3.5;
-let fly = null, jetHold = 0, jetSnd = 0;
+let fly = null, jetHold = 0, jetSnd = 0, jetArm = false, jetLock = false, jetUnder = false;   // jetUnder: começou o voo embaixo da cama      // jetLock: acabou o combustível segurando Espaço, só volta a ligar depois de soltar
+let jetFuel = 1;               // 0..1: gasta voando e recarrega sozinho na MESMA velocidade (o tempo de recarga é igual ao tempo de voo)
+const JET_MIN_START = 0.12;
+const jetBar = document.createElement("div");
+jetBar.style.cssText = "position:fixed;left:50%;bottom:150px;transform:translateX(-50%);width:230px;height:16px;border:2px solid #0d0d12;border-radius:9px;background:rgba(0,0,0,.55);overflow:hidden;display:none;z-index:6;pointer-events:none";
+jetBar.innerHTML = '<div id="jetFill" style="height:100%;width:100%;background:linear-gradient(90deg,#ff6a00,#ffd23f)"></div><span style="position:absolute;left:0;right:0;top:-1px;text-align:center;font:700 11px sans-serif;color:#fff;text-shadow:0 1px 2px #000">🚀 COMBUSTÍVEL</span>';
+document.body.appendChild(jetBar);
+const jetFill = jetBar.firstChild;
 function launch(to, dur) {             // voo em arco até a cama (trampolim)
   fly = { from: player.position.clone(), to, t: 0, dur }; pmode = "fly"; jumpH = 0; jumpV = 0; player.__jh = 0; dumping = false; healing = false;
 }
@@ -1580,7 +1981,7 @@ function updateClimb(dt) {
   const l = S.lv.climb;
   if (!jetFlames.length) makeFlames();
   // elevador
-  if (l >= 2) {
+  if (climbHas.elev()) {
     const sp = 16 * dt;
     elev.y += Math.sign(elev.target - elev.y) * Math.min(sp, Math.abs(elev.target - elev.y));
     elevPlat.position.y = elev.y + 0.15;
@@ -1589,26 +1990,67 @@ function updateClimb(dt) {
         // só embarca quem ainda está esperando do lado da plataforma (quem desistiu e saiu andando fica onde está)
         if (elev.wantUp ? nearRopeBottom() : nearRopeTop()) { elev.ride = true; pmode = "elev"; elev.target = elev.wantUp ? BED.top : 0; } }
       else if (elev.ride) { elev.ride = false;
-        if (elev.wantUp) { pmode = "bed"; player.position.set(BED.w / 2 - 1.5, BED.top + 0.55, ROPE_Z); }
+        if (elev.wantUp) { pmode = "plat"; jumpH = 0; jumpV = 0; player.__jh = 0; player.position.set(ELEV_X, elev.y + 0.85, ROPE_Z); }   // chegou: fica em pé na plataforma e anda até a cama
         else { pmode = "floor"; player.position.set(ELEV_X + 2.4, 0.55, ROPE_Z); } }
     }
     if (pmode === "elev") player.position.set(ELEV_X, elev.y + 0.85, ROPE_Z);
+    else if (!elev.ride && !elev.pending && pmode !== "plat") elev.target = 0;   // ninguém nele: volta sozinho pra baixo e fica esperando no chão
   }
   // jetpack: segura Espaço do lado da cama
   const jetting = pmode === "jet";
-  if (l >= 3 && pmode === "floor" && keys[" "] && nearBedSide()) { jetHold += dt; if (jetHold > 0.15) { pmode = "jet"; jumpH = 0; jumpV = 0; } } else if (!jetting) jetHold = 0;
+  // o jetpack já vem instalado nas costas: pula (Espaço) e, no ar, aperta Espaço de novo e segura pra subir
+  if (pmode !== "jet" && jetFuel < 1) jetFuel = Math.min(1, jetFuel + dt / (stat("fuel") * 2));      // recarrega na metade da velocidade do gasto       // recarrega sozinho quando não está voando
+  // sem estar numa superfície (caindo, ou no ar depois de um pulo + novo aperto) e segurando Espaço: jetpack
+  if (S.lv.jet >= 1 && keys[" "] && !jetLock && jetFuel >= JET_MIN_START && phone.st !== "call" &&      /* tocando pode voar (subir na cama não trava); só durante a ligação não */ ((pmode === "floor" || pmode === "bed" || pmode === "plat") ? (jetArm && jumpH > 0.05) : pmode === "fall")) {
+    jetUnder = Math.abs(player.position.x) < BED.w / 2 && Math.abs(player.position.z) < BED.l / 2 && player.position.y < BED.top - 1;
+    pmode = "jet"; jumpH = 0; jumpV = 0; fallV = 0; player.__jh = 0; player.position.y = Math.max(player.position.y, 1.1); jetArm = false; boing();
+  }
   if (pmode === "jet") {
-    if (!keys[" "]) { pmode = "fall"; fallV = 0; fallSide = Math.abs(player.position.x) - BED.w / 2 > Math.abs(player.position.z) - BED.l / 2 ? "x" : "z"; }
+    jetFuel = Math.max(0, jetFuel - dt / stat("fuel"));
+    if (!keys[" "] || jetFuel <= 0) { if (jetFuel <= 0 && keys[" "]) jetLock = true; pmode = "fall"; fallV = 0; fallSide = Math.abs(player.position.x) - BED.w / 2 > Math.abs(player.position.z) - BED.l / 2 ? "x" : "z"; }
     else {
-      player.position.y += 14 * dt;
+      const prevY = player.position.y, prevX = player.position.x, prevZ = player.position.z;
+      player.position.y += stat("thrust") * (boostT > 0 ? BOOST_MULT : 1) * dt;   // lata do Manstre: 2× também no voo
       if ((jetSnd -= dt) <= 0) { jetSnd = 0.25; hiss(); }
-      if (player.position.y >= BED.top + 0.55) {
-        const ex = Math.abs(player.position.x) - BED.w / 2, ez = Math.abs(player.position.z) - BED.l / 2;
-        if (ex > ez) player.position.x = Math.sign(player.position.x) * (BED.w / 2 - 1.2); else player.position.z = Math.sign(player.position.z) * (BED.l / 2 - 1.2);
-        player.position.y = BED.top + 0.55; pmode = "bed"; jetHold = 0;
+      // voo livre: anda pro lado com WASD (um pouco mais devagar que a caminhada)
+      let hx = 0, hz = 0;
+      if (keys.w || keys.arrowup) hz += 1; if (keys.s || keys.arrowdown) hz -= 1;
+      if (keys.a || keys.arrowleft) hx -= 1; if (keys.d || keys.arrowright) hx += 1;
+      if (phone.st === "call") { hx = 0; hz = 0; }
+      if (hx || hz) {
+        const fwd = camera.getDirection(BABYLON.Axis.Z); fwd.y = 0; fwd.normalize();
+        const right = new BABYLON.Vector3(fwd.z, 0, -fwd.x);
+        player.position.addInPlace(fwd.scale(hz).add(right.scale(hx)).normalize().scale(stat("speed") * 0.8 * (slowT > 0 ? SLOW_MULT : 1) * (boostT > 0 ? BOOST_MULT : 1) * dt));
+      }
+      // móveis e pés da cama continuam sólidos em qualquer altura; a sala tem limites
+      for (const o of solids) {
+        if (!blocks(o, prevY - 0.55)) continue;
+        const qx = player.position.x, qz = player.position.z;
+        if (qx > o.x1 - 0.4 && qx < o.x2 + 0.4 && qz > o.z1 - 0.4 && qz < o.z2 + 0.4) {
+          const dl = qx - (o.x1 - 0.4), dr = o.x2 + 0.4 - qx, dn = qz - (o.z1 - 0.4), df = o.z2 + 0.4 - qz, m = Math.min(dl, dr, dn, df);
+          if (m === dl) player.position.x = o.x1 - 0.4; else if (m === dr) player.position.x = o.x2 + 0.4; else if (m === dn) player.position.z = o.z1 - 0.4; else player.position.z = o.z2 + 0.4;
+        }
+      }
+      player.position.x = BABYLON.Scalar.Clamp(player.position.x, ROOM.x1 + 0.5, ROOM.x2 - 0.5);
+      player.position.z = BABYLON.Scalar.Clamp(player.position.z, ROOM.z1 + 0.5, ROOM.z2 - 0.5);
+      furnaceCollide();
+      player.position.y = Math.min(Math.max(player.position.y, heapGround(player.position.x, player.position.z) + 0.55), WALL_H - 4);
+      // cama: estrutura + colchão ocupam a faixa de altura BED_UNDER..BED.top. Por baixo você bate a cabeça; pela lateral, nessa faixa, bate na beirada
+      const inBed = Math.abs(player.position.x) < BED.w / 2 && Math.abs(player.position.z) < BED.l / 2;
+      const feet = player.position.y - 0.55, head = player.position.y + EYE + 0.2;
+      if (inBed && head > BED_UNDER && feet < BED.top) {
+        const wasIn = Math.abs(prevX) < BED.w / 2 && Math.abs(prevZ) < BED.l / 2;
+        if (!wasIn) { player.position.x = prevX; player.position.z = prevZ; }                      // bateu na lateral da cama
+        else if (prevY + EYE + 0.2 <= BED_UNDER + 0.05) { player.position.y = BED_UNDER - EYE - 0.2; }   // bateu a cabeça embaixo do colchão
+        else player.position.y = BED.top + 0.55;                                                  // já estava por cima
+      }
+      if (inBed && player.position.y - 0.55 >= BED.top - 0.05) {      // por cima da cama: o monte de facas e os travesseiros são chão, não atravessa
+        const g = bedGroundY(player.position.x, player.position.z);
+        if (player.position.y < g) player.position.y = g;
       }
     }
   }
+  jetBar.style.display = (pmode === "jet" || jetFuel < 1) && S.lv.jet >= 1 && !S.over ? "" : "none"; jetFill.style.width = (jetFuel * 100) + "%";
   jetFlames.forEach(f => { f.isVisible = pmode === "jet"; if (f.isVisible) f.scaling.y = 0.8 + Math.random() * 0.5; });
   // trampolim: pisou, voou
   if (nearTramp() && !fly) { boing(); launch(new BABYLON.Vector3(BED.w / 2 - 1.5, BED.top + 0.55, ROPE_Z), 1.1); }   // mesmo ponto de saída da corda/escada/elevador
@@ -1628,14 +2070,14 @@ function jumpOffClimb() {               // pula fora da corda / escada / elevado
 function toggleRope() {
   if (pmode === "rope" || pmode === "elev") { jumpOffClimb(); return; }
   const top = nearRopeTop(), bottom = nearRopeBottom();
-  if (S.lv.climb >= 2 && (top || bottom)) { callElevator(bottom); return; }
-  if (!top && !bottom) { if (!(S.lv.climb >= 3 && nearBedSide())) jump(); return; }
+  if (climbHas.elev() && !ropeUsable() && (top || bottom)) { callElevator(bottom); return; }   // no ?teste, com escada e elevador: Espaço = escada, E = elevador
+  if ((!top && !bottom) || !ropeUsable()) { jump(); return; }
   jumpH = 0; jumpV = 0; player.__jh = 0;
   pmode = "rope"; player.position.set(BED.w / 2 + 1.6, top ? BED.top - 0.3 : 1, ROPE_Z);
 }
 function update(dt) {
   if (S.over) return;
-  hintT -= dt; updateHand(dt); updateFalling(dt); updatePhone(dt);
+  hintT -= dt; updateHand(dt); updateFalling(dt); updatePhone(dt); updateSelling(dt); updateTaking(dt);
   // segurar E ou o botão do mouse continua pegando
   grabCd -= dt;
   if ((keys.e || mouseHeld) && grabCd <= 0) { grabCd = grabCdNow(); handGrab(); }
@@ -1653,12 +2095,28 @@ function update(dt) {
     const right = new BABYLON.Vector3(fwd.z, 0, -fwd.x);
     const dir = fwd.scale(fz).add(right.scale(fx)).normalize();
     const running = keys.shift && fz > 0;           // Shift = corre (só pra frente)
+    const ox = player.position.x, oz = player.position.z;
     player.position.addInPlace(dir.scale(stat("speed") * (running ? RUN_MULT : 1) * (slowT > 0 ? SLOW_MULT : 1) * (boostT > 0 ? BOOST_MULT : 1) * dt));
+    if (pmode === "floor" && !onTop && !onFurnace) {     // pilha de bagunça: só se sobe pela base; a lateral é parede (escorrega ao longo dela)
+      const lim = floorBase + jumpH + 2;     // o primeiro degrau (baixinho) dá pra subir andando
+      if (heapGround(player.position.x, player.position.z) > lim) {
+        if (heapGround(player.position.x, oz) <= lim) player.position.z = oz;
+        else if (heapGround(ox, player.position.z) <= lim) player.position.x = ox;
+        else { player.position.x = ox; player.position.z = oz; }
+      }
+    }
   }
   // corrida: câmera abre um pouquinho pra dar sensação de velocidade
   const wantFov = BASE_FOV * (keys.shift && fz > 0 && pmode !== "rope" ? 1.12 : 1) * (slowT > 0 ? 0.9 : 1);
   camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 8);
   updateClimb(dt);
+  if (pmode === "plat") {          // em pé na plataforma do elevador lá no alto: anda até a cama (ou cai pelos outros lados)
+    updateJump(dt);
+    const qx = player.position.x, qz = player.position.z;
+    if (qx < ELEV_X - 1.6) { pmode = "bed"; player.position.x = Math.min(qx, BED.w / 2 - 0.3); jumpH = 0; jumpV = 0; player.__jh = 0; }
+    else if (qx > ELEV_X + 1.9 || Math.abs(qz - ROPE_Z) > 1.9) { pmode = "fall"; fallV = -Math.max(0, jumpV); jumpH = 0; jumpV = 0; player.__jh = 0; fallSide = "x"; }
+    else player.position.y = elev.y + 0.85 + jumpH;
+  }
   if (pmode === "bed" && player.position.x < -BED.w / 2 + 0.6) player.position.x = -BED.w / 2 + 0.6;   // parede do armário
   if (pmode === "bed") {
     // passou da beirada: pula da cama e cai no chão
@@ -1669,21 +2127,46 @@ function update(dt) {
     }
   }
   if (pmode === "fall") {
-    fallV += 40 * dt; player.position.y -= fallV * dt;
+    fallV += FALL_G * dt; const fallY0 = player.position.y; player.position.y -= fallV * dt;
+    // caindo (ou soltando o jetpack) por cima do colchão: pousa nele
+    const gBed = Math.abs(player.position.x) < BED.w / 2 && Math.abs(player.position.z) < BED.l / 2 ? bedGroundY(player.position.x, player.position.z) : 0;
+    if (fallV > 0 && gBed && fallY0 >= gBed - 0.6 && player.position.y <= gBed) {      // chegou de cima no chão da cama (monte de facas, travesseiro ou colchão): para ali
+      player.position.y = gBed; pmode = "bed"; jumpH = 0; jumpV = 0; player.__jh = 0; shake = Math.min(1.2, fallV / 30); stomp(0.35);
+    }
     // enquanto está na altura da cama, não volta pra dentro dela (desliza pela beirada)
     // só não atravessa a lateral da cama se tentar voltar pra dentro enquanto cai
-    if (player.position.y > BED.top - 8 && Math.abs(player.position.x) < BED.w / 2 && Math.abs(player.position.z) < BED.l / 2) {
+    if (pmode === "fall" && player.position.y + EYE + 0.2 > BED_UNDER && player.position.y <= BED.top + 0.55 && Math.abs(player.position.x) < BED.w / 2 && Math.abs(player.position.z) < BED.l / 2) {
       if (fallSide === "x") player.position.x = Math.sign(player.position.x) * BED.w / 2; else player.position.z = Math.sign(player.position.z) * BED.l / 2;
     }
-    if (player.position.y <= 0.55) { player.position.y = 0.55; pmode = "floor"; shake = Math.min(1.2, fallV / 30); stomp(0.35); }
+    // caindo você continua indo pra onde apertar (WASD), mas paredes e móveis seguram
+    player.position.x = BABYLON.Scalar.Clamp(player.position.x, ROOM.x1 + 0.5, ROOM.x2 - 0.5);
+    player.position.z = BABYLON.Scalar.Clamp(player.position.z, ROOM.z1 + 0.5, ROOM.z2 - 0.5);
+    for (const o of solids) {
+      if (!blocks(o, fallY0 - 0.55)) continue;
+      const qx = player.position.x, qz = player.position.z;
+      if (qx > o.x1 - 0.4 && qx < o.x2 + 0.4 && qz > o.z1 - 0.4 && qz < o.z2 + 0.4) {
+        const dl = qx - (o.x1 - 0.4), dr = o.x2 + 0.4 - qx, dn = qz - (o.z1 - 0.4), df = o.z2 + 0.4 - qz, m = Math.min(dl, dr, dn, df);
+        if (m === dl) player.position.x = o.x1 - 0.4; else if (m === dr) player.position.x = o.x2 + 0.4; else if (m === dn) player.position.z = o.z1 - 0.4; else player.position.z = o.z2 + 0.4;
+      }
+    }
+    // pousa no topo de móvel (criado-mudo, telefone): vinha por cima e atravessou a altura do tampo
+    if (pmode === "fall" && fallV > 0) for (const o of solids) {
+      if (o.top === undefined || (o.on && !o.on())) continue;
+      const qx = player.position.x, qz = player.position.z;
+      if (qx > o.x1 && qx < o.x2 && qz > o.z1 && qz < o.z2 && fallY0 - 0.55 >= o.top - 0.05 && player.position.y - 0.55 <= o.top) {
+        player.position.y = o.top + 0.55; pmode = "floor"; onTop = o; onFurnace = false; shake = Math.min(1.2, fallV / 30); stomp(0.35); jumpH = 0; jumpV = 0; player.__jh = 0; break;
+      }
+    }
+    if (pmode !== "fall") { /* pousou num móvel */ } else
+    if (player.position.y > FURN_TOP + 0.5 || !overFurnace(player.position.x, player.position.z) || player.position.y + fallV * dt < FURN_TOP + 0.5) furnaceCollide();   // quem vem de cima e está pousando no topo não é empurrado pro lado
+    if (pmode !== "fall") { /* já pousou */ } else if (fallV > 0 && !onFurnace && overFurnace(player.position.x, player.position.z) && player.position.y <= FURN_TOP + 0.55 && player.position.y + fallV * dt >= FURN_TOP + 0.55 - 0.05) {
+      player.position.y = FURN_TOP + 0.55; pmode = "floor"; onFurnace = true; shake = Math.min(1.2, fallV / 30); stomp(0.35); jumpH = 0; jumpV = 0; player.__jh = 0;
+    } else if (player.position.y <= heapGround(player.position.x, player.position.z) + 0.55) { floorBase = heapGround(player.position.x, player.position.z); player.position.y = floorBase + 0.55; pmode = "floor"; onFurnace = false; onTop = null; shake = Math.min(1.2, fallV / 30); stomp(0.35); }
   }
   if (pmode === "bed") {
     // altura do chão sob você, olhando também as casas em volta: quem sobe na pilha já "vê" a faca mais alta da frente
     // e a câmera sobe junto, sem atravessar as primeiras camadas (principalmente correndo ou com o boost).
-    const pc = cellAt(player.position.x, player.position.z);
-    let top = colTop(pc);
-    if (pc >= 0) for (const n of neighbors(pc)) if (n >= 0) top = Math.max(top, colTop(n) - 0.2);
-    const groundY = Math.max(BED.top, top) + 0.55;
+    const groundY = bedGroundY(player.position.x, player.position.z);
     updateJump(dt);
     const baseY = player.position.y - (player.__jh || 0);
     player.__jh = jumpH;
@@ -1697,7 +2180,8 @@ function update(dt) {
     // embaixo da cama dá pra andar: só os 4 pés atrapalham (estão na lista de sólidos). A fornalha não.
     const px = player.position.x, pz = player.position.z;
     for (const o of solids) {
-      if (o.on && !o.on()) continue;
+      if (!blocks(o, player.position.y - 0.55)) continue;
+      if (o.top !== undefined && o !== onTop && player.position.y - 0.55 - jumpH >= o.top - 0.6) continue;   // degrau baixinho (ex.: da pilha pro tampo do criado-mudo): passa direto e sobe
       const qx = player.position.x, qz = player.position.z;
       if (qx > o.x1 - 0.4 && qx < o.x2 + 0.4 && qz > o.z1 - 0.4 && qz < o.z2 + 0.4) {
         const dl = qx - (o.x1 - 0.4), dr = o.x2 + 0.4 - qx, dn = qz - (o.z1 - 0.4), df = o.z2 + 0.4 - qz, m = Math.min(dl, dr, dn, df);
@@ -1707,13 +2191,41 @@ function update(dt) {
     player.position.x = BABYLON.Scalar.Clamp(player.position.x, ROOM.x1 + 0.5, ROOM.x2 - 0.5);   // nenhum móvel empurra pra dentro da parede
     player.position.z = BABYLON.Scalar.Clamp(player.position.z, ROOM.z1 + 0.5, ROOM.z2 - 0.5);
     const fdx = px - FURNACE_POS.x, fdz = pz - FURNACE_POS.z;
-    if (Math.abs(fdx) < 4.6 && Math.abs(fdz) < 3.6) { if (4.6 - Math.abs(fdx) < 3.6 - Math.abs(fdz)) player.position.x = FURNACE_POS.x + Math.sign(fdx) * 4.6; else player.position.z = FURNACE_POS.z + Math.sign(fdz) * 3.6; }
-    updateJump(dt);
-    player.position.y = 0.55 + jumpH;
+    if (onFurnace && player.position.y < FURN_TOP) onFurnace = false;      // foi levado pro chão por outro caminho (corda, elevador...)
+    if (onTop && (player.position.y < onTop.top || (onTop.on && !onTop.on()))) onTop = null;
+    if (onTop && !onFurnace) {
+      // em cima de um móvel: saiu da beirada, cai
+      const o = onTop;
+      const hgOut = heapGround(player.position.x, player.position.z);
+      if (!(player.position.x > o.x1 - 0.1 && player.position.x < o.x2 + 0.1 && player.position.z > o.z1 - 0.1 && player.position.z < o.z2 + 0.1) && hgOut >= o.top - 0.8) { onTop = null; floorBase = hgOut; player.position.y = floorBase + 0.55 + jumpH; }   // saiu pro lado da pilha: continua andando, sem queda
+      else if (!(player.position.x > o.x1 - 0.1 && player.position.x < o.x2 + 0.1 && player.position.z > o.z1 - 0.1 && player.position.z < o.z2 + 0.1)) { onTop = null; pmode = "fall"; fallV = -Math.max(0, jumpV); player.position.y = o.top + 0.55 + jumpH; jumpH = 0; jumpV = 0; player.__jh = 0; fallSide = "x"; }
+      else { updateJump(dt); player.position.y = o.top + 0.55 + jumpH; }
+    } else if (onFurnace) {
+      // em cima da fornalha: a chaminé é sólida; saiu da beirada, cai
+      const cx = player.position.x - (FURNACE_POS.x + 2), cz = player.position.z - (FURNACE_POS.z + 1.5), cd = Math.hypot(cx, cz);
+      if (cd < 1.3) { const ux = cd > 1e-3 ? cx / cd : 1, uz = cd > 1e-3 ? cz / cd : 0; player.position.x = FURNACE_POS.x + 2 + ux * 1.3; player.position.z = FURNACE_POS.z + 1.5 + uz * 1.3; }
+      if (!overFurnace(player.position.x, player.position.z, 0.1)) { onFurnace = false; pmode = "fall"; fallV = -Math.max(0, jumpV); player.position.y = FURN_TOP + 0.55 + jumpH; jumpH = 0; jumpV = 0; player.__jh = 0; fallSide = "x"; }
+      else { updateJump(dt); player.position.y = FURN_TOP + 0.55 + jumpH; }
+    } else {
+      if (Math.abs(fdx) < 4.6 && Math.abs(fdz) < 3.6) { if (4.6 - Math.abs(fdx) < 3.6 - Math.abs(fdz)) player.position.x = FURNACE_POS.x + Math.sign(fdx) * 4.6; else player.position.z = FURNACE_POS.z + Math.sign(fdz) * 3.6; }
+      updateJump(dt);
+      const hg = heapGround(player.position.x, player.position.z);         // no chão ou andando na pilha de bagunça
+      if (hg === 0 && (player.position.x < HEAP.x0 - 3 || player.position.x > HEAP.x1 + 3 || player.position.z < HEAP.z0 - 3)) floorBase = 0;
+      else floorBase += (hg - floorBase) * Math.min(1, dt * (hg > floorBase ? 12 : 9));
+      player.position.y = floorBase + 0.55 + jumpH + heapEyeLift(floorBase);
+      // da pilha (ou pulando) dá pra passar pro tampo de um móvel que está na altura dos pés
+      for (const o of solids) {
+        if (o.top === undefined || (o.on && !o.on())) continue;
+        const qx = player.position.x, qz = player.position.z, feet = floorBase + jumpH;
+        if (qx > o.x1 && qx < o.x2 && qz > o.z1 && qz < o.z2 && feet >= o.top - 0.6 && feet < o.top + 1.5) {      // já em cima da área do tampo
+          onTop = o; floorBase = 0; jumpH = 0; jumpV = 0; player.__jh = 0; player.position.x = BABYLON.Scalar.Clamp(qx, o.x1 + 0.05, o.x2 - 0.05); player.position.z = BABYLON.Scalar.Clamp(qz, o.z1 + 0.05, o.z2 - 0.05); player.position.y = o.top + 0.55; break;
+        }
+      }
+    }
   }
   const promptEl = document.getElementById("prompt");
   const L = S.lv.climb;
-  promptEl.textContent = phone.st === "call" ? "📞 Ouvindo a ligação..." : (phone.st === "ring" && nearPhone()) ? "E · atender o telefone 📞" : nearTele() ? "E · teletransporte pra cama 🌀" : pmode === "elev" ? "🛗 Elevador... ESPAÇO · pular fora" : pmode === "rope" ? "W sobe · S desce · ESPAÇO · pular fora 🪂" : pmode === "jet" ? "🚀 Segura Espaço..." : (L >= 2 && nearRopeBottom()) ? "E · chamar o elevador 🛗" : (L >= 2 && nearRopeTop()) ? "E · descer de elevador 🛗" : (L >= 3 && nearBedSide() && pmode === "floor") ? "Segura ESPAÇO · jetpack 🚀" : nearKit() && !hasGlove() ? (healing ? `🩹 Curando a mão... ${Math.floor(S.handHp / handMax() * 100)}%` : S.handHp < handMax() ? "E · fazer curativo na mão 🩹" : "Kit de curativo") : nearPC() ? "E · usar o PC do Giobozo 🖥️" : nearFurnace() ? (dumping ? `🔥 Despejando... ${fmt(S.carrying)} na mochila` : S.carrying > 0 ? `E · despejar ${fmt(S.carrying)} faca${S.carrying > 1 ? "s" : ""} na fornalha` : "Mochila vazia") : nearRopeTop() ? (L === 1 ? "ESPAÇO · descer pela escada" : "ESPAÇO · descer pela corda de lençol") : nearRopeBottom() ? (L === 1 ? "ESPAÇO · subir pela escada" : "ESPAÇO · subir pela corda") : pmode === "rope" ? "W sobe · S desce" : "";
+  promptEl.textContent = pmode === "plat" ? "E · descer de elevador 🛗" : nearTray() && !phoneBusy() ? (taking ? `🔩 Pegando... ${fmt(S.trayN)} na bandeja` : S.trayN > 0 ? `E · pegar ${fmt(S.trayN)} barra${S.trayN > 1 ? "s" : ""} de aço 🔩` : "Bandeja vazia — derrete facas na fornalha") : nearRat() && !phoneBusy() ? (selling ? `🐀 Vendendo... ${fmt(S.steelN)} barra${S.steelN > 1 ? "s" : ""} com você` : S.steelN > 0 ? `E · vender ${fmt(S.steelN)} barra${S.steelN > 1 ? "s" : ""} pro rato 🐀` : "Rato mafioso: traz barras de aço") : phone.st === "call" ? "📞 Ouvindo a ligação..." : (phone.st === "ring" && nearPhone()) ? "E · atender o telefone 📞" : nearTele() ? "E · teletransporte pra cama 🌀" : pmode === "elev" ? "🛗 Elevador... ESPAÇO · pular fora" : pmode === "rope" ? "W sobe · S desce · ESPAÇO · pular fora 🪂" : pmode === "jet" ? "🚀 Segura Espaço..." : (climbHas.elev() && nearRopeBottom()) ? "E · chamar o elevador 🛗" + (ropeUsable() ? " · ESPAÇO · subir pela escada" : "") : (climbHas.elev() && nearRopeTop()) ? "E · descer de elevador 🛗" + (ropeUsable() ? " · ESPAÇO · descer pela escada" : "") : nearKit() && !hasGlove() ? (healing ? `🩹 Curando a mão... ${Math.floor(S.handHp / handMax() * 100)}%` : S.handHp < handMax() ? "E · fazer curativo na mão 🩹" : "Kit de curativo") : nearCell() ? "E · abrir a loja no celular 📱" : nearFurnace() ? (dumping ? `🔥 Despejando... ${fmt(S.carrying)} na mochila` : S.carrying > 0 ? `E · despejar ${fmt(S.carrying)} faca${S.carrying > 1 ? "s" : ""} na fornalha` : "Mochila vazia") : nearRopeTop() && ropeUsable() ? (L >= 1 ? "ESPAÇO · descer pela escada" : "ESPAÇO · descer pela corda de lençol") : nearRopeBottom() && ropeUsable() ? (L >= 1 ? "ESPAÇO · subir pela escada" : "ESPAÇO · subir pela corda") : pmode === "rope" ? "W sobe · S desce" : "";
   shake = Math.max(0, shake - dt * 2.5);
   camera.position.set(player.position.x + (Math.random() - 0.5) * shake * 0.3, player.position.y + EYE + (Math.random() - 0.5) * shake * 0.3, player.position.z);
   camera.rotation.x = BABYLON.Scalar.Clamp(camera.rotation.x, -1.3, 1.3);
@@ -1750,7 +2262,7 @@ function update(dt) {
     const n = Math.min(S.queue, Math.floor(S.meltAcc));
     if (n > 0) {                       // derrete na ordem em que entrou; cada faca mostra o próprio valor
       S.meltAcc -= n; S.queue -= n; S.total += n;
-      for (let q = 0; q < n; q++) S.bars += KTYPES[S.queueT.shift() ?? 0].mult * stat("yield");   // sem número na fornalha: as barras sobem lá no canto
+      for (let q = 0; q < n; q++) { S.trayN += 1; S.trayV += KTYPES[S.queueT.shift() ?? 0].mult * stat("yield"); }   // cada faca derretida vira uma barra na bandeja da porta de trás
       hiss();
     }
   } else S.meltAcc = 0;
@@ -1818,11 +2330,11 @@ let menu = null, started = false, ignoreUnlock = false;
 const MENUS = { shop: "shopModal", view: "shopModal", pause: "pauseMenu", start: "startScreen" };
 function openMenu(name) {
   if (menu) $(MENUS[menu]).classList.add("hidden");
-  menu = name; releaseKeys(); mouseHeld = false; dumping = false;
+  menu = name; releaseKeys(); mouseHeld = false; dumping = false; selling = false; taking = false;
   $(MENUS[name]).classList.remove("hidden");
   if (name === "shop" || name === "view") {
-    $("shopTitle").textContent = name === "shop" ? "GioShop — PC do Giobozo" : "📋 Upgrades (só olhando)";
-    $("shopHint").textContent = name === "shop" ? "Esc fecha" : "Pra comprar, vai no PC do Giobozo (escrivaninha) · Tab fecha";
+    $("shopTitle").textContent = name === "shop" ? "GioShop — celular do Giobozo" : "📋 Upgrades (só olhando)";
+    $("shopHint").textContent = name === "shop" ? "Esc fecha" : "Pra comprar, vai no celular caído embaixo da cama · Tab fecha";
     $("shopModal").classList.toggle("viewOnly", name === "view");
     $("shopModal").classList.toggle("monitor", name === "shop");
     renderHud();
@@ -1855,6 +2367,7 @@ function buildShop() {
     const t = document.createElement("button"); t.className = "cat" + (g.locked ? " locked" : ""); t.dataset.cat = ck;
     t.innerHTML = `<span class="ic">${g.icon}</span><span>${g.title}${g.locked ? " 🔒" : ""}</span>`;
     t.onclick = () => { activeCat = ck; showCat(); };
+    if (g.hideUntil) { t.style.display = g.hideUntil() ? "" : "none"; g.tab = t; }
     tabs.appendChild(t);
     const div = document.createElement("div"); div.className = "group"; div.dataset.cat = ck;
     div.innerHTML = `<h3>${g.icon} ${g.title}</h3>`;
@@ -1880,11 +2393,11 @@ function buy(key, def) {
     toast(`${def.icon} ${def.name} comprado!`, "good"); applyClimbVisuals(); return;
   }
   const c = upCost(def, S.lv[key]);
-  if (S.bars < c || (def.max && S.lv[key] >= def.max)) return;
+  if (S.bars < c || (def.max && S.lv[key] >= def.max) || (def.hideUntil && !def.hideUntil())) return;
   S.bars -= c; S.lv[key]++;
   if (key === "glove") { S.handHp = handMax(); updateHandLook(); }
   if (key === "hp") { S.handHp += 4; updateHandLook(); }
-  toast(`⬆️ ${def.name} nível ${S.lv[key]}`, "good");
+  toast(key === "jet" ? "🚀 Jetpack instalado nas suas costas! Pula e segura ESPAÇO no ar, em qualquer lugar" : `⬆️ ${def.name} nível ${S.lv[key]}`, "good");
 }
 
 const PERKS = [
@@ -1939,14 +2452,15 @@ function renderRewardTag() {
   el.classList.toggle("hidden", !OPT.streamer);
   if (!OPT.streamer) return;
   const now = performance.now() / 1000;
-  const linha = (cmd, nome) => { const left = CD_OF[cmd] - (now - (chatLast[cmd] || -1e9)); return left > 0 ? `<div class="cd">${nome} em cooldown · ${Math.ceil(left)}s</div>` : `<div class="ok">${nome} liberada ✅</div>`; };
-  setHtml(el, linha("lentidao", "🐢 Lentidão") + linha("manstre", "🥤 Manstre"));
+  const linha = (cmd, nome) => { const left = CD_OF[cmd] - (now - (chatLast[cmd] || -1e9)); return left > 0 ? `<div class="cd">${nome} em cooldown · ${left >= 60 ? Math.floor(Math.ceil(left) / 60) + "min " + (Math.ceil(left) % 60) + "s" : Math.ceil(left) + "s"}</div>` : `<div class="ok">${nome} liberada ✅</div>`; };
+  setHtml(el, linha("lentidao", "🐢 Lentidão") + linha("manstre", "🥤 Manstre") + linha("chuva", "☔ Chuva de facas"));
 }
 // só troca o conteúdo do botão se mudou (trocar toda hora fazia o clique se perder)
 const setHtml = (el, html) => { if (el.__h !== html) { el.innerHTML = html; el.__h = html; } };
 function renderHud() {
   renderRewardTag();
   $("bars").textContent = fmtMoney(S.bars);
+  $("steelHud").classList.toggle("on", S.steelN > 0); $("steelN").textContent = fmt(S.steelN);
   $("carry").textContent = `${fmt(S.carrying)} / ${fmt(stat("capacity"))}`;
   $("bagHud").classList.toggle("full", S.carrying >= stat("capacity"));
   $("handHud").classList.toggle("hidden", hasGlove());
@@ -1955,6 +2469,7 @@ function renderHud() {
   $("handHud").classList.toggle("low", S.handHp <= handMax() * 0.25);
   $("gioFill").style.width = Math.min(100, gioWalk * 100) + "%";
   $("bedCount").textContent = `Facas na cama: ${fmt(knivesOnBed())} · derretidas: ${Math.floor(S.total).toLocaleString("pt-BR")}`;
+  for (const g of Object.values(UPGRADES)) if (g.hideUntil && g.tab) g.tab.style.display = g.hideUntil() ? "" : "none";
   for (const g of Object.values(UPGRADES)) for (const [key, def] of Object.entries(g.items)) {
     if (def.step) {
       const have = S.lv.climb >= def.step, next = S.lv.climb === def.step - 1, prev = def.step === 1 ? "Corda de lençol" : Object.values(g.items)[def.step - 2].name;
@@ -1966,6 +2481,7 @@ function renderHud() {
     }
     const c = upCost(def, S.lv[key]);
     const maxed = def.max && S.lv[key] >= def.max;
+    def.btn.style.display = def.hideUntil && !def.hideUntil() ? "none" : "";      // combustível e turbina só depois de comprar a jetpack
     def.btn.disabled = menu !== "shop" || S.bars < c || maxed;
     setHtml(def.btn, `<span class="upIc">${def.icon || ""}</span><span class="upMain"><div class="name">${def.name} ${def.max ? "" : `<small>nv ${S.lv[key]}</small>`}</div><div class="info">${def.info(S.lv[key])}</div></span><span class="cost">${maxed ? "✔ comprado" : `${fmt(c)} ${BAR}`}</span>`);
   }
@@ -1990,7 +2506,7 @@ updateHandLook();
 if (S.__away > 10 && S.queue > 0) {           // progresso offline da fornalha
   const n = Math.min(S.queue, Math.floor(stat("melt") * S.__away));
   let v = 0; for (let q = 0; q < n; q++) v += KTYPES[S.queueT.shift() ?? 0].mult;
-  S.queue -= n; S.total += n; S.bars += v * stat("yield");
+  S.queue -= n; S.total += n; S.trayN += n; S.trayV += v * stat("yield");
   setTimeout(() => toast(`🔥 Enquanto você tava fora a fornalha derreteu ${fmt(n)} facas`, "good"), 500);
 }
 delete S.__away;
@@ -2028,10 +2544,11 @@ const saveOpt = () => localStorage.setItem("facas-opcoes", JSON.stringify(OPT));
 // Só estes comandos contam (o resto do chat, inclusive outros comandos com "!", é ignorado).
 const MENSAGEIRO = "https://giobozo-chat.cortesdobrasilraphael.workers.dev/";   // endereço do mensageiro na Cloudflare (pega a chave do chat da Kick)
 // Só recompensas de pontos de canal contam (pelo nome da recompensa na Kick). Mensagem de chat não dispara nada.
-const REWARDS = { "lentidão": "lentidao", "lentidao": "lentidao", "manstre": "manstre" };
+const REWARDS = { "lentidão": "lentidao", "lentidao": "lentidao", "manstre": "manstre", "chuva de facas": "chuva", "chuva de faca": "chuva" };
 const CHAT_CD = 30;      // cooldown da lentidão: 30 s pra testar (versão final: 5–10 min)
 const MANSTRE_CD = 60;   // cooldown da lata Manstre (1 min, ajustável)
-const CD_OF = { lentidao: CHAT_CD, manstre: MANSTRE_CD };
+const CHUVA_CD = 600;    // chuva de facas: 10 min entre uma e outra (além do preço na Kick)
+const CD_OF = { lentidao: CHAT_CD, manstre: MANSTRE_CD, chuva: CHUVA_CD };
 const chatLast = {};
 let chatWs = null, chatWant = false, chatRetry = 0, chatTimer = null, chatGen = 0;
 function chatShow(txt, cls) {

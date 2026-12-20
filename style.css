@@ -8,7 +8,14 @@ button { font-family: inherit; cursor: pointer; }
   border-radius: 12px; padding: 12px 14px; backdrop-filter: blur(4px);
 }
 #hud { position: absolute; top: 14px; left: 18px; display: flex; align-items: center; gap: 10px; pointer-events: none; }
-#hud .hudIngot { width: 46px; height: 28px; filter: drop-shadow(0 2px 4px #000a); }
+#hud .hudCoin { font-size: 36px; filter: drop-shadow(0 2px 4px #000a); }
+.coin { display: inline-block; position: relative; width: 1em; height: 1em; border-radius: 50%; vertical-align: -0.14em;
+  background: radial-gradient(circle at 35% 30%, #fff3a3, #facc15 55%, #b8860b); border: .08em solid #8a6508; box-shadow: inset 0 0 0 .06em rgba(255,255,255,.35); }
+.coin::after { content: "$"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 900 .68em Arial, sans-serif; color: #7a5200; }
+#steelHud { display: none; position: absolute; bottom: 104px; left: 50%; transform: translateX(-50%); align-items: center; gap: 8px; font-size: 22px; background: rgba(15,10,25,.7); border: 1px solid rgba(255,255,255,.15); border-radius: 10px; padding: 4px 12px; pointer-events: none; }
+#steelHud.on { display: flex; }
+#steelHud .ingot { font-size: 22px; } #steelHud small { font-size: 12px; opacity: .7; }
+#steelN { font-family: "Arial Black", "Segoe UI Black", Impact, sans-serif; }
 #bars { font-family: "Arial Black", "Segoe UI Black", Impact, sans-serif; font-size: 34px; color: #fff; letter-spacing: .02em; text-shadow: 0 2px 0 #0008, 0 0 12px #0006; }
 #bagHud { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; background: rgba(15,10,25,.7); border: 1px solid rgba(255,255,255,.15); border-radius: 14px; padding: 6px 16px; pointer-events: none; }
 #bagHud .bagIc { font-size: 26px; }
